@@ -1,0 +1,23 @@
+[project]
+name = "agentic-time-series-modelling"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "jupyter>=1.1.1",
+    "langchain-community>=0.4.1",
+    "langchain-google-genai>=4.2.2",
+    "google-genai>=1.0.0",
+    "langgraph>=1.1.8",
+    "llama-cpp-python>=0.3.20",
+    "matplotlib>=3.10.8",
+    "notebook>=7.5.5",
+    "pandas>=2.3.3",
+    "scikit-learn>=1.7.2",
+    "statsmodels>=0.14.6",
+    "seglearn>=1.2.4",
+    "psutil>=5.9.0",
+    "python-dotenv>=1.0.0",
+    "autogluon.timeseries>=1.0.0",
+]

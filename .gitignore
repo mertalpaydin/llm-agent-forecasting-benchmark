@@ -1,0 +1,30 @@
+# Default ignored files
+/shelf/
+/.idea/workspace.xml
+# Editor-based HTTP Client requests
+/httpRequests/
+# Ignored default folder with query files
+/queries/
+# Datasource local storage ignored files
+/dataSources/
+/dataSources.local.xml
+# IDE files
+/.idea/
+# environment
+.env
+# local llms
+/models/
+
+# virtualenv
+.venv/
+
+# claude session data
+.claude/
+
+# jupyter checkpoints
+**/.ipynb_checkpoints/
+
+# python cache
+__pycache__/
+*.pyc
+*.pyo

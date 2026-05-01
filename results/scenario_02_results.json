@@ -1,0 +1,15 @@
+{
+  "scenario": "02 \u2014 Local Gemma-4-E4B (Q4_K) | Single Agent | History",
+  "model": "gemma-4-E4B-it-UD-Q4_K_XL.gguf",
+  "architecture": "single_agent",
+  "thinking": "\u2014",
+  "total_time_s": 1047.61,
+  "tokens_used": 0,
+  "iterations": 8,
+  "rmse_normalized": null,
+  "rmse_original_scale": null,
+  "vs_baseline_pct": null,
+  "status": "no_output",
+  "model_description": "",
+  "predictions_preview": []
+}

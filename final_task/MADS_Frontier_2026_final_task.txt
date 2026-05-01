@@ -1,0 +1,30 @@
+Multi agent setups for data science
+The context: 
+With the advent of agentic, especially multi agent based LLM systems with code interpreter and other tools attached have the potential to revolutionarize Data Science workflows by assisting (preferably as co-developers) in complex data analysis tasks. 
+The goal: 
+Build up and test different (at minimum 2, preferably more) multi agent setups in Agent Framework to gain insight about the more efficient settings / setups / prompts for data science assistance 
+The task: 
+? Set up multi agent systems (say: a planner, a coder, a . . . ) in Agent Framework or Langgraph
+? Give the instruction to this system, to run an exploratory data analysis, data cleaning and modeling for the provided dataset (Beijing 2.5) 
+? You have a reference implementation provided here so you can see what the expected outcome is, but do NOT provide this information to the multiagent system 
+? observe and/or guide the system to implement the analysis, cleaning and modeling 
+? get as far as you can with it, even if you won’t completely finish it is also acceptable 
+? Important: NOTE YOUR TAKEAWAYS! ANALYSE, WRITE DOWN OBSERVATIONS! 
+? try out AT LEAST 2 agent settings (more or less roles / agents? more or less instruction in their prompts?. . . ) 
+The environment: 
+? You are allowed to use any open or closed source LLM, locally ran model, cloud provider, . . . anything 
+? You are allowed to use Dev UI if desired 
+? Do not waste too much time on setup, more on the experimentation!
+? You are allowed to use AI coding tools for development, but you are responsible for what you hand in!
+
+Evaluating the multiagent system: 
+? What were the typical failures the system made?
+? How far did the system get in the process? 
+? If it did some modeling, what was the performance on holdout? (with respect to the reference notebook) 
+? How much time / tokens did it take? 
+? Use your own judgement as a data scientist! 
+What to hand in? 
+A single notebook (.ipynb) that contains your analysis and takeaways. If you can fit the whole multiagent system definition into the notebook, good, if not, then include all (nicely structured) python files into a single .zip. 
+How will you be evaluated? 
+The main evaluation criteria will be how well you have defined the agents and how diverse / well elaborated versions / setups you tried out and how well did you reflect / analyse the setup. 
+2
