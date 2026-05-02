@@ -16,26 +16,33 @@ RESULT_SCHEMA_INSTRUCTIONS = """
 ─────────────────────────────────────────────────────────────────────────────
 FINAL OUTPUT FORMAT (mandatory)
 ─────────────────────────────────────────────────────────────────────────────
-When you have finished modelling and have validation-set predictions, output
-your final answer as the LAST thing you write, in EXACTLY this format:
+IMPORTANT: The validation set contains thousands of predictions. Output them
+via python_repl (print), NOT as raw text — generating thousands of numbers
+as a text response is extremely slow and wastes your token budget.
 
-```json
-{
-  "status": "complete",
-  "model_description": "<short description of your approach, e.g. XGBoost with 100-hour window>",
-  "predictions": [<list of float predictions for the VALIDATION set>],
-  "n_predictions": <integer — number of predictions>,
-  "notes": "<any caveats, e.g. only partial predictions, model not converged>"
+Use this code pattern for your final step:
+```python
+import json
+# val_preds must be in normalized [0,1] scale — do NOT inverse-transform
+result = {
+    "status": "complete",
+    "model_description": "<short description>",
+    "predictions": val_preds.tolist(),
+    "n_predictions": len(val_preds)
 }
+print("```json")
+print(json.dumps(result))
+print("```")
 ```
 
-If you cannot produce predictions (e.g. ran out of time, critical error):
+If you cannot produce predictions (e.g. ran out of time, critical error),
+output this directly as text (it is small enough):
 ```json
 {"status": "failed", "reason": "<brief explanation>"}
 ```
 
-Do NOT wrap the JSON in any other structure. This block will be parsed
-automatically to compute your RMSE score.
+Do NOT output thousands of numbers as a text response. Always use python_repl
+to print the final JSON. The output will be captured and parsed automatically.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -46,8 +53,12 @@ automatically to compute your RMSE score.
 
 def extract_result(agent_output: str) -> Optional[dict]:
     """
-    Scan backward through all ```json blocks in the agent's output and
-    return the last one that contains a "status" key.
+    Scan the agent output for a valid result JSON and return it.
+
+    Search order (most to least preferred):
+      1. Last ```json ... ``` fenced block containing a "status" key
+      2. Fallback: any line that is a raw JSON object containing "status"
+         (covers print() output from python_repl without fences)
 
     Returns a dict with at minimum {"status": "complete"|"failed"}, or None
     if no valid JSON block is found.
@@ -55,6 +66,7 @@ def extract_result(agent_output: str) -> Optional[dict]:
     if not agent_output:
         return None
 
+    # ── Primary: fenced ```json``` blocks ─────────────────────────────────
     pattern = r"```json\s*([\s\S]*?)\s*```"
     matches  = re.findall(pattern, agent_output)
 
@@ -64,13 +76,23 @@ def extract_result(agent_output: str) -> Optional[dict]:
             if isinstance(data, dict) and "status" in data:
                 return data
         except json.JSONDecodeError:
-            # Try to recover from common issues: trailing comma, single quotes
             try:
                 cleaned = raw.replace("'", '"').rstrip(",\n ")
                 data = json.loads(cleaned)
                 if isinstance(data, dict) and "status" in data:
                     return data
             except Exception:
+                continue
+
+    # ── Fallback: raw JSON line (e.g., from print(json.dumps(...))) ────────
+    for line in reversed(agent_output.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and '"status"' in line:
+            try:
+                data = json.loads(line)
+                if isinstance(data, dict) and "status" in data:
+                    return data
+            except json.JSONDecodeError:
                 continue
 
     return None

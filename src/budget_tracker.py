@@ -1,9 +1,9 @@
 """
-Thread-safe Gemini token budget manager.
+Thread-safe Gemini token budget manager with per-model cost tracking.
 
 Usage
 -----
-tracker = GeminiBudgetTracker(total_budget=500_000)
+tracker = GeminiBudgetTracker(total_budget=200_000)
 
 # In every Gemini agent node, before the LLM call:
 tracker.check_and_raise()
@@ -11,8 +11,12 @@ tracker.check_and_raise()
 # Inject into system message:
 system_msg = SystemMessage(content=f"...\\n{tracker.status_string()}")
 
-# After the LLM call:
-tracker.consume(ai_message)
+# After the LLM call (pass the model_id for cost tracking):
+tracker.consume(ai_message, model_id="gemini-3.1-flash-lite-preview")
+
+# After the run:
+print(tracker.cost_usd)           # total cost in USD
+print(tracker.cost_breakdown())   # per-model cost breakdown
 """
 import threading
 from langchain_core.messages import AIMessage
@@ -24,25 +28,39 @@ class BudgetExhaustedError(RuntimeError):
 
 class GeminiBudgetTracker:
     def __init__(self, total_budget: int):
-        self._budget = total_budget
-        self._used   = 0
-        self._lock   = threading.Lock()
+        self._budget           = total_budget
+        self._used             = 0
+        self._input_by_model:  dict[str, int] = {}
+        self._output_by_model: dict[str, int] = {}
+        self._lock             = threading.Lock()
 
     # ------------------------------------------------------------------
     # Core operations
     # ------------------------------------------------------------------
 
-    def consume(self, message: AIMessage) -> int:
+    def consume(self, message: AIMessage, model_id: str = "unknown") -> int:
         """
         Extract token count from AIMessage.usage_metadata and deduct from budget.
-        Returns the number of tokens consumed in this call.
+
+        Parameters
+        ----------
+        message  : AIMessage returned by the LLM
+        model_id : Model identifier string (used for per-model cost tracking)
+
+        Returns
+        -------
+        Number of tokens consumed in this call.
         """
-        tokens = 0
-        if message.usage_metadata:
-            tokens = message.usage_metadata.get("total_tokens", 0)
+        usage   = message.usage_metadata or {}
+        in_tok  = usage.get("input_tokens",  0) or 0
+        out_tok = usage.get("output_tokens", 0) or 0
+        total   = usage.get("total_tokens",  0) or (in_tok + out_tok)
+
         with self._lock:
-            self._used += tokens
-        return tokens
+            self._used += total
+            self._input_by_model[model_id]  = self._input_by_model.get(model_id,  0) + in_tok
+            self._output_by_model[model_id] = self._output_by_model.get(model_id, 0) + out_tok
+        return total
 
     def check_and_raise(self) -> None:
         """Raise BudgetExhaustedError before making an LLM call if over budget."""
@@ -71,6 +89,34 @@ class GeminiBudgetTracker:
     def is_exhausted(self) -> bool:
         return self._used >= self._budget
 
+    @property
+    def cost_usd(self) -> float:
+        """Total estimated cost in USD based on per-model token usage."""
+        from src.config import MODEL_COSTS
+        total = 0.0
+        for mid, in_tok in self._input_by_model.items():
+            out_tok  = self._output_by_model.get(mid, 0)
+            in_rate, out_rate = MODEL_COSTS.get(mid, (0.0, 0.0))
+            total += in_tok / 1_000_000 * in_rate + out_tok / 1_000_000 * out_rate
+        return round(total, 6)
+
+    def cost_breakdown(self) -> dict:
+        """Per-model cost breakdown dict."""
+        from src.config import MODEL_COSTS
+        rows = {}
+        all_models = set(list(self._input_by_model) + list(self._output_by_model))
+        for mid in all_models:
+            in_tok   = self._input_by_model.get(mid,  0)
+            out_tok  = self._output_by_model.get(mid, 0)
+            in_rate, out_rate = MODEL_COSTS.get(mid, (0.0, 0.0))
+            cost = in_tok / 1_000_000 * in_rate + out_tok / 1_000_000 * out_rate
+            rows[mid] = {
+                "input_tokens":  in_tok,
+                "output_tokens": out_tok,
+                "cost_usd":      round(cost, 6),
+            }
+        return rows
+
     # ------------------------------------------------------------------
     # Display
     # ------------------------------------------------------------------
@@ -83,4 +129,7 @@ class GeminiBudgetTracker:
         )
 
     def __repr__(self) -> str:
-        return f"GeminiBudgetTracker(used={self._used:,}, budget={self._budget:,})"
+        return (
+            f"GeminiBudgetTracker(used={self._used:,}, budget={self._budget:,}, "
+            f"cost=${self.cost_usd:.4f})"
+        )

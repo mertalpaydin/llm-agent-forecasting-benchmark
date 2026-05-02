@@ -211,12 +211,19 @@ def compute_baseline(verbose: bool = True) -> dict:
         print(f"[baseline] DummyRegressor RMSE (normalized):    {rmse_norm:.4f}")
         print(f"[baseline] DummyRegressor RMSE (original scale): {rmse_orig:.2f} µg/m³")
 
+    # Store original-scale targets for agents that predict in original units
+    if pm25_scaler is not None:
+        y_valid_original = pm25_scaler.inverse_transform(y_va_r.reshape(-1, 1)).flatten()
+    else:
+        y_valid_original = y_va_r.copy()
+
     return {
         "rmse_normalized":     rmse_norm,
         "rmse_original_scale": rmse_orig,
         "normalizers":         normalizers,
         "pm25_scaler":         pm25_scaler,
-        "y_valid_rolled":      y_va_r,
+        "y_valid_rolled":      y_va_r,           # normalized [0,1]
+        "y_valid_original":    y_valid_original,  # original µg/m³ scale
         "n_valid_samples":     len(y_va_r),
         "n_train_samples":     len(y_tr_r),
     }

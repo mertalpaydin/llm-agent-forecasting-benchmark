@@ -89,13 +89,13 @@ def get_executor_tool():
                 parts.append(f"[stderr]:\n{err.rstrip()}")
 
             result = "\n".join(parts) if parts else "Executed successfully (no output)."
-            log_step("  → python_repl: executed")
+            log_step("  -> python_repl: executed")
             log_verbose(f"[Tool output]:\n{result}\n")
             return result
 
         except Exception:
             error_msg = f"[ERROR]\n{traceback.format_exc()}"
-            log_step("  → python_repl: ERROR")
+            log_step("  -> python_repl: ERROR")
             log_verbose(f"[Tool output]:\n{error_msg}\n")
             return error_msg
 

@@ -3,15 +3,15 @@ Shared utilities used by all scenario run_scenario() functions.
 
 Public helpers
 --------------
-build_local_single_agent_graph()  — compile a standard agent→tools→grace graph
-make_single_agent_state()         — zero-filled initial state dict
-run_local_scenario()              — full runner for scenarios 01-06
-run_gemini_scenario()             — full runner for scenarios 07-10
-print_scenario_summary()          — timing table + RMSE
-save_results()                    — persist JSON to results/
-build_return_dict()               — standard return dict for comparison table
-audit_identity_leaks()            — warn if agent outputs dataset identity terms
-make_grace_nodes()                — grace_warn + grace_final node factories
+build_local_single_agent_graph()  -- compile a standard agent->tools->grace graph
+make_single_agent_state()         -- zero-filled initial state dict
+run_local_scenario()              -- full runner for scenarios 01-06
+run_single_gemini_scenario()      -- full runner for single-agent Gemini scenarios 07-09
+run_multi_gemini_scenario()       -- full runner for Planner->Coder->Reviewer scenario 10
+print_scenario_summary()          -- timing table + RMSE + cost
+save_results()                    -- persist JSON to results/
+build_return_dict()               -- standard return dict for comparison table
+make_grace_nodes()                -- grace_warn + grace_final node factories
 """
 import json
 import time
@@ -22,28 +22,8 @@ from langgraph.graph import StateGraph, END
 
 from src.config import RESULTS_DIR, ROOT
 from src.evaluation.result_format import extract_result, format_result_summary
-from src.evaluation.metrics import compute_rmse, compare_to_baseline
+from src.evaluation.metrics import compute_rmse, compute_rmse_auto_scale, compare_to_baseline
 from src.logging_utils import log_step, log_verbose, relative_path
-
-
-# ---------------------------------------------------------------------------
-# Identity audit
-# ---------------------------------------------------------------------------
-IDENTITY_TERMS = ["beijing", "pm2.5", "pm25", "pollution", "air quality", "china"]
-
-
-def audit_identity_leaks(messages: list, scenario_name: str) -> None:
-    """Warn if any agent message contains dataset-identifying terms."""
-    leaks = []
-    for msg in messages:
-        content = (msg.content or "").lower()
-        for term in IDENTITY_TERMS:
-            if term in content:
-                leaks.append((msg.type, term))
-    if leaks:
-        log_step(f"\n[!] [{scenario_name}] Identity leak detected:")
-        for msg_type, term in leaks:
-            log_step(f"    '{term}' found in {msg_type} message")
 
 
 # ---------------------------------------------------------------------------
@@ -66,20 +46,55 @@ GRACE_FINAL_PROMPT = (
 GRACE_PROMPT = GRACE_FINAL_PROMPT
 
 
+# ---------------------------------------------------------------------------
+# Content-normalization helpers
+# ---------------------------------------------------------------------------
+
+def _normalize_content(c) -> str:
+    """Coerce AIMessage.content (str or list of content parts) to a plain string.
+
+    Gemini sometimes returns content as a list of dicts (e.g. when a response
+    contains both text and tool-call parts).  Joining such a list with str.join
+    raises TypeError; this helper flattens it safely.
+    """
+    if isinstance(c, list):
+        return " ".join(
+            part.get("text", "") if isinstance(part, dict) else str(part)
+            for part in c
+        )
+    return c or ""
+
+
+def _get_last_tool_output_from_state(state: dict) -> str:
+    """Return the content of the most recent ToolMessage in state['messages'], or ''."""
+    from langchain_core.messages import ToolMessage
+    for msg in reversed(state.get("messages", [])):
+        if isinstance(msg, ToolMessage):
+            return msg.content or ""
+    return ""
+
+
 def make_grace_nodes(state_class):
     """
     Return (grace_warn_node, grace_final_node) for use in a LangGraph workflow.
     grace_final sets current_step='grace_final' so should_continue can END
     unconditionally after the agent's last response.
+
+    Both nodes prepend the most recent tool output to their message so the
+    agent can act on its last execution result even after context trimming.
     """
     from langchain_core.messages import HumanMessage
 
     def grace_warn_node(state):
-        return {"messages": [HumanMessage(content=GRACE_WARN_PROMPT)]}
+        last_tool = _get_last_tool_output_from_state(state)
+        prefix = f"[Last tool output]\n{last_tool}\n\n" if last_tool else ""
+        return {"messages": [HumanMessage(content=prefix + GRACE_WARN_PROMPT)]}
 
     def grace_final_node(state):
+        last_tool = _get_last_tool_output_from_state(state)
+        prefix = f"[Last tool output]\n{last_tool}\n\n" if last_tool else ""
         return {
-            "messages":     [HumanMessage(content=GRACE_FINAL_PROMPT)],
+            "messages":     [HumanMessage(content=prefix + GRACE_FINAL_PROMPT)],
             "current_step": "grace_final",
         }
 
@@ -118,14 +133,36 @@ def build_local_single_agent_graph(state_class, agent_node, tool_node, max_itera
         last = messages[-1]
 
         if step == "grace_final":
+            # Still allow a final tool call (e.g. to print predictions via python_repl).
+            # route_after_tools will END after execution.
+            if hasattr(last, "tool_calls") and last.tool_calls:
+                return "tools"
             return END
+        # Execute pending tool calls before any grace intervention so the agent
+        # always receives the execution result (even near the iteration limit).
+        if hasattr(last, "tool_calls") and last.tool_calls:
+            return "tools"
         if it >= max_iterations - 1:
             return "grace_final"
         if it >= max_iterations - 2:
             return "grace_warn"
-        if hasattr(last, "tool_calls") and last.tool_calls:
-            return "tools"
         return END
+
+    def route_after_tools(state):
+        """Exit immediately after a grace_final tool call, or if output contains the final answer."""
+        from langchain_core.messages import ToolMessage
+        messages = state.get("messages", [])
+        step = state.get("current_step", "")
+        for msg in reversed(messages):
+            if isinstance(msg, ToolMessage):
+                content = msg.content or ""
+                if '"status": "complete"' in content or '"status":"complete"' in content:
+                    return END
+                break
+        # After grace_final the agent gets exactly one tool call — always end after it.
+        if step == "grace_final":
+            return END
+        return "agent"
 
     workflow = StateGraph(state_class)
     workflow.add_node("agent",       agent_node)
@@ -138,7 +175,7 @@ def build_local_single_agent_graph(state_class, agent_node, tool_node, max_itera
         {"tools": "tools", "grace_warn": "grace_warn",
          "grace_final": "grace_final", END: END},
     )
-    workflow.add_edge("tools",       "agent")
+    workflow.add_conditional_edges("tools", route_after_tools, {"agent": "agent", END: END})
     workflow.add_edge("grace_warn",  "agent")
     workflow.add_edge("grace_final", "agent")
     return workflow.compile()
@@ -267,23 +304,18 @@ def run_local_scenario(
         total_time  = time.time() - t0
 
         # ── Evaluate ─────────────────────────────────────────────────────────
-        from langchain_core.messages import AIMessage
+        from langchain_core.messages import AIMessage, ToolMessage
         all_content = "\n".join(
-            (m.content or "") for m in final_state["messages"]
-            if isinstance(m, AIMessage)
+            _normalize_content(m.content) for m in final_state["messages"]
+            if isinstance(m, (AIMessage, ToolMessage))
         )
         result_json = extract_result(all_content)
         rmse_result = None
         if result_json and result_json.get("status") == "complete":
             preds = result_json.get("predictions", [])
             if preds:
-                rmse_result = compute_rmse(
-                    y_true=baseline["y_valid_rolled"],
-                    y_pred=preds,
-                    normalizer=baseline.get("pm25_scaler"),
-                )
+                rmse_result = compute_rmse_auto_scale(preds, baseline)
 
-        audit_identity_leaks(final_state["messages"], scenario_name)
         print_scenario_summary(scenario_name, total_time, final_state, rmse_result, baseline["rmse_normalized"])
 
         ret = build_return_dict(
@@ -298,9 +330,23 @@ def run_local_scenario(
 
 
 def run_gemini_agent(graph, baseline: dict, task_prompt: str, max_iterations: int, scenario_name: str):
+    """
+    Invoke a compiled Gemini LangGraph, evaluate predictions, and return results.
 
+    Parameters
+    ----------
+    graph          : Compiled LangGraph StateGraph (Gemini-backed)
+    baseline       : dict from compute_baseline() — supplies y_valid_rolled and pm25_scaler
+    task_prompt    : Initial HumanMessage content sent to the graph
+    max_iterations : Iteration budget (passed for state initialisation)
+    scenario_name  : Human-readable name used in audit and summary logs
+
+    Returns
+    -------
+    (final_state, rmse_result, result_json, total_time)
+    """
     from src.state import AgentState
-    from langchain_core.messages import HumanMessage, AIMessage
+    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
     from src.config import GEMINI_TOKEN_BUDGET
 
     initial_state: AgentState = {
@@ -324,22 +370,18 @@ def run_gemini_agent(graph, baseline: dict, task_prompt: str, max_iterations: in
     final_state = graph.invoke(initial_state)
     total_time  = time.time() - t0
 
+    from langchain_core.messages import ToolMessage as _ToolMessage
     all_content = "\n".join(
-        (m.content or "") for m in final_state["messages"]
-        if isinstance(m, AIMessage)
+        _normalize_content(m.content) for m in final_state["messages"]
+        if isinstance(m, (AIMessage, _ToolMessage))
     )
     result_json = extract_result(all_content)
     rmse_result = None
     if result_json and result_json.get("status") == "complete":
         preds = result_json.get("predictions", [])
         if preds:
-            rmse_result = compute_rmse(
-                y_true=baseline["y_valid_rolled"],
-                y_pred=preds,
-                normalizer=baseline.get("pm25_scaler"),
-            )
+            rmse_result = compute_rmse_auto_scale(preds, baseline)
 
-    audit_identity_leaks(final_state["messages"], scenario_name)
     print_scenario_summary(scenario_name, total_time, final_state, rmse_result, baseline["rmse_normalized"])
 
     return final_state, rmse_result, result_json, total_time
@@ -349,9 +391,27 @@ def run_single_gemini_scenario(
         scenario_id: str,
         scenario_name: str,
         max_iterations: int = 15,
-        thinking_level: str="high",
+        thinking_level: str = "high",
+        model_id: str | None = None,
 ) -> dict:
+    """
+    Full runner for a single-agent Gemini scenario (scenarios 07–09).
 
+    Handles: log open/close, namespace reset, graph construction with a single
+    Gemini Data Scientist agent, invocation, RMSE evaluation, and result save.
+
+    Parameters
+    ----------
+    baseline        : dict from compute_baseline() — y_valid_rolled, pm25_scaler, rmse_normalized
+    scenario_id     : "07", "08", etc. — used for log/result filenames
+    scenario_name   : human-readable name for summary header
+    max_iterations  : total iteration budget (grace fires at max-2 / max-1)
+    thinking_level  : Gemini thinking mode — "low" | "medium" | "high"
+
+    Returns
+    -------
+    Standard result dict (see build_return_dict)
+    """
     import time
     from langgraph.graph import StateGraph, END
     from langgraph.prebuilt import ToolNode
@@ -367,11 +427,13 @@ def run_single_gemini_scenario(
     from src.evaluation.metrics import compute_rmse
     from src.logging_utils import open_scenario_log, close_scenario_log, log_step, relative_path
 
+    resolved_model_id = model_id or GEMINI_MODEL_ID
+
     ROLE_INSTRUCTIONS = f"""\
     You are a Data Scientist working autonomously on a time series forecasting problem.
-    
+
     {TASK_PROMPT}
-    
+
     Use python_repl to execute all code. Use the EDA tools first to understand the data,
     then proceed to cleaning, feature engineering, model training, and prediction output.
     """
@@ -396,6 +458,7 @@ def run_single_gemini_scenario(
             tools=all_tools,
             thinking_level=thinking_level,
             bind_tools=True,
+            model_id=resolved_model_id,
         )
 
         grace_warn_node, grace_final_node = make_grace_nodes(AgentState)
@@ -411,14 +474,32 @@ def run_single_gemini_scenario(
             if tracker.is_exhausted():
                 return END
             if step == "grace_final":
+                if hasattr(last, "tool_calls") and last.tool_calls:
+                    return "tools"
                 return END
+            # Execute pending tool calls before any grace intervention.
+            if hasattr(last, "tool_calls") and last.tool_calls:
+                return "tools"
             if it >= max_iterations - 1:
                 return "grace_final"
             if it >= max_iterations - 2:
                 return "grace_warn"
-            if hasattr(last, "tool_calls") and last.tool_calls:
-                return "tools"
             return END
+
+        def route_after_tools(state: AgentState):
+            """Exit immediately after a grace_final tool call, or if output contains the final answer."""
+            from langchain_core.messages import ToolMessage
+            messages = state.get("messages", [])
+            step = state.get("current_step", "")
+            for msg in reversed(messages):
+                if isinstance(msg, ToolMessage):
+                    content = msg.content or ""
+                    if '"status": "complete"' in content or '"status":"complete"' in content:
+                        return END
+                    break
+            if step == "grace_final":
+                return END
+            return "agent"
 
         workflow = StateGraph(AgentState)
         workflow.add_node("agent",       agent_node)
@@ -431,7 +512,7 @@ def run_single_gemini_scenario(
             {"tools": "tools", "grace_warn": "grace_warn",
              "grace_final": "grace_final", END: END},
         )
-        workflow.add_edge("tools",       "agent")
+        workflow.add_conditional_edges("tools", route_after_tools, {"agent": "agent", END: END})
         workflow.add_edge("grace_warn",  "agent")
         workflow.add_edge("grace_final", "agent")
         graph = workflow.compile()
@@ -441,8 +522,9 @@ def run_single_gemini_scenario(
         )
 
         ret = build_return_dict(
-            scenario_name, GEMINI_MODEL_ID, "single_agent", thinking_level,
+            scenario_name, resolved_model_id, "single_agent", thinking_level,
             total_time, final_state, rmse_result, baseline["rmse_normalized"], result_json,
+            tracker=tracker,
         )
         save_results(scenario_id, ret)
         return ret
@@ -450,15 +532,43 @@ def run_single_gemini_scenario(
     finally:
         close_scenario_log()
 
+
 def run_multi_gemini_scenario(
         baseline: dict,
         scenario_id: str,
         scenario_name: str,
         max_iterations: int = 15,
-        thinking_level_planner: str="high",
-        thinking_level_coder: str="high",
-        thinking_level_reviewer: str="high",
+        thinking_level_planner: str = "high",
+        thinking_level_coder: str = "minimal",
+        thinking_level_reviewer: str = "minimal",
+        model_id_planner: str | None = None,
+        model_id_coder: str | None = None,
+        model_id_reviewer: str | None = None,
 ) -> dict:
+    """
+    Full runner for a Planner->Coder->Reviewer Gemini pipeline.
+
+    Architecture:
+      Planner runs ONCE and writes a very detailed numbered plan.
+      Then: Coder->tools(fixed)->Reviewer->Coder->... loop until PIPELINE_COMPLETE or budget exhausted.
+
+    Parameters
+    ----------
+    baseline                  : dict from compute_baseline()
+    scenario_id               : "10", etc.
+    scenario_name             : human-readable name
+    max_iterations            : total iteration budget
+    thinking_level_planner    : Gemini thinking mode for the Planner agent
+    thinking_level_coder      : Gemini thinking mode for the Coder agent
+    thinking_level_reviewer   : Gemini thinking mode for the Reviewer agent
+    model_id_planner          : Gemini model ID for Planner; defaults to GEMINI_MODEL_ID
+    model_id_coder            : Gemini model ID for Coder; defaults to GEMINI_MODEL_ID
+    model_id_reviewer         : Gemini model ID for Reviewer; defaults to GEMINI_MODEL_ID
+
+    Returns
+    -------
+    Standard result dict (see build_return_dict)
+    """
     import time
     from langgraph.graph import StateGraph, END
     from langgraph.prebuilt import ToolNode
@@ -474,41 +584,51 @@ def run_multi_gemini_scenario(
     from src.evaluation.metrics import compute_rmse
     from src.logging_utils import open_scenario_log, close_scenario_log, log_step, relative_path
 
+    resolved_planner  = model_id_planner  or GEMINI_MODEL_ID
+    resolved_coder    = model_id_coder    or GEMINI_MODEL_ID
+    resolved_reviewer = model_id_reviewer or GEMINI_MODEL_ID
+
     PLANNER_INSTRUCTIONS = f"""\
-    You are the Planner in a Data Science pipeline.
-    Your job: create a clear, numbered, step-by-step plan for the analysis.
-    Think carefully and deeply before writing your plan.
-    
-    {TASK_PROMPT}
-    
-    Rules:
-    - Write a numbered list of steps covering: EDA → cleaning → feature engineering
-      → train/valid split → model training → predictions
-    - Do NOT write any code. Only plan.
-    - End your response with: PLAN_READY
-    """
+You are the Planner in a Data Science multi-agent pipeline.
+You run ONCE. Your job is to write the complete step-by-step execution plan.
+The Coder will execute it turn by turn; the Reviewer will check each step.
+
+{TASK_PROMPT}
+
+Write a numbered plan that the Coder can execute strictly in order.
+Each numbered item should map to ONE python_repl execution.
+Be explicit about critical details.
+End your response with: PLAN_READY
+Do NOT write code. Only plan.
+"""
 
     CODER_INSTRUCTIONS = """\
-    You are the Coder in a Data Science pipeline.
-    Execute the plan efficiently — no need for lengthy reasoning, just write and run clean code.
-    
-    Rules:
-    - Execute ONE step at a time using python_repl.
-    - Print all intermediate results.
-    - End each step response with: STEP_DONE
-    - When all steps are complete with predictions output in JSON: ALL_COMPLETE
-    """
+You are the Coder in a Data Science multi-agent pipeline.
+The Planner has already written a detailed numbered plan above. Follow it step by step.
+
+Rules:
+- You MUST execute exactly ONE python_repl call per turn. Do not produce empty responses.
+- After each tool call, wait for the Reviewer's feedback before proceeding to the next step.
+- Print all outputs (shapes, counts, RMSE values) so the Reviewer can assess correctness.
+- Predictions must stay in normalized [0, 1] scale -- do NOT inverse-transform.
+- Do not re-plan. Execute the next numbered step from the Planner's plan.
+- If the Reviewer says APPROVED: execute the NEXT numbered plan step.
+- If the Reviewer identifies an error: fix only that error in your next turn.
+"""
 
     REVIEWER_INSTRUCTIONS = """\
-    You are the Reviewer in a Data Science pipeline.
-    Review the Coder's output methodically.
-    
-    Rules:
-    - If the step output is correct and complete: APPROVED
-    - If there are errors or gaps: describe the fix concisely
-    - If the full pipeline is complete with predictions in JSON: ALL_COMPLETE
-    - Do NOT write any code.
-    """
+You are the Reviewer in a Data Science multi-agent pipeline.
+After each Coder tool execution, assess the output briefly and clearly.
+
+Rules:
+- Respond with APPROVED if the step succeeded and output looks correct.
+  Then state exactly which numbered step from the plan the Coder should do next.
+- If there are errors or wrong output: state the issue in 1-2 sentences so the Coder can fix it.
+  Include the plan step number the Coder should retry.
+- If the full pipeline is done with valid JSON predictions printed (n_predictions ~4257): respond PIPELINE_COMPLETE
+- Keep responses SHORT (2-5 sentences maximum).
+- Do NOT write code. Do NOT call any tools.
+"""
 
     log_path = open_scenario_log(scenario_id, RESULTS_DIR)
     try:
@@ -525,46 +645,62 @@ def run_multi_gemini_scenario(
 
         planner_node  = make_gemini_agent_node(
             "Planner",  PLANNER_INSTRUCTIONS,  tracker, [],
-            thinking_level=thinking_level_planner, thinking_budget=8192, bind_tools=False
+            thinking_level=thinking_level_planner,  bind_tools=False,
+            model_id=resolved_planner,
         )
         coder_node    = make_gemini_agent_node(
             "Coder",    CODER_INSTRUCTIONS,    tracker, all_tools,
-            thinking_level=thinking_level_coder, thinking_budget=8192, bind_tools=True
+            thinking_level=thinking_level_coder,    bind_tools=True,
+            model_id=resolved_coder,
         )
         reviewer_node = make_gemini_agent_node(
             "Reviewer", REVIEWER_INSTRUCTIONS, tracker, [],
-            thinking_level=thinking_level_reviewer, thinking_budget=8192, bind_tools=False
+            thinking_level=thinking_level_reviewer, bind_tools=False,
+            model_id=resolved_reviewer,
         )
 
         grace_warn_node, grace_final_node = make_grace_nodes(AgentState)
 
-        # ── Routing ──────────────────────────────────────────────────────────
+        # -- Routing ----------------------------------------------------------
+
         def route_after_coder(state: AgentState):
+            """Planner ran once. Now: coder->tools (fixed)->reviewer->coder loop."""
             messages = state.get("messages", [])
             if not messages:
                 return END
             last = messages[-1]
             if tracker.is_exhausted():
                 return END
+            step = state.get("current_step", "")
+            # Grace-final: allow one last tool call then stop
+            if step == "grace_final":
+                if hasattr(last, "tool_calls") and last.tool_calls:
+                    return "tools"
+                return END
             if hasattr(last, "tool_calls") and last.tool_calls:
                 return "tools"
-            content = (last.content or "").upper()
-            if "ALL_COMPLETE" in content:
-                return END
             return "reviewer"
 
         def route_after_reviewer(state: AgentState):
+            from langchain_core.messages import ToolMessage
             messages = state.get("messages", [])
             if not messages:
                 return END
             it   = state.get("iteration_count", 0)
             step = state.get("current_step", "")
-            content = (messages[-1].content or "").upper()
+            content = _normalize_content(messages[-1].content).upper()
 
             if tracker.is_exhausted():
                 return END
-            if "ALL_COMPLETE" in content:
+            if "PIPELINE_COMPLETE" in content or "ALL_COMPLETE" in content:
                 return END
+            # If predictions already captured in a prior tool message, end here
+            for msg in reversed(messages):
+                if isinstance(msg, ToolMessage):
+                    tc = msg.content or ""
+                    if '"status": "complete"' in tc or '"status":"complete"' in tc:
+                        return END
+                    break
             if step == "grace_final":
                 return END
             if it >= max_iterations - 1:
@@ -573,6 +709,7 @@ def run_multi_gemini_scenario(
                 return "grace_warn"
             return "coder"
 
+        # -- Graph wiring -----------------------------------------------------
         workflow = StateGraph(AgentState)
         workflow.add_node("planner",     planner_node)
         workflow.add_node("coder",       coder_node)
@@ -582,12 +719,12 @@ def run_multi_gemini_scenario(
         workflow.add_node("grace_final", grace_final_node)
 
         workflow.set_entry_point("planner")
-        workflow.add_edge("planner", "coder")
+        workflow.add_edge("planner", "coder")                       # Planner runs once -> coder
         workflow.add_conditional_edges(
             "coder", route_after_coder,
             {"tools": "tools", "reviewer": "reviewer", END: END},
         )
-        workflow.add_edge("tools", "coder")
+        workflow.add_edge("tools", "reviewer")                      # Fixed: coder never loops alone
         workflow.add_conditional_edges(
             "reviewer", route_after_reviewer,
             {"coder": "coder", "grace_warn": "grace_warn",
@@ -601,10 +738,15 @@ def run_multi_gemini_scenario(
             graph, baseline, TASK_PROMPT, max_iterations, scenario_name
         )
 
+        model_label = resolved_planner
+        if resolved_coder != resolved_planner:
+            model_label = f"P={resolved_planner} / C+R={resolved_coder}"
+
         ret = build_return_dict(
-            scenario_name, GEMINI_MODEL_ID, "planner_coder_reviewer",
+            scenario_name, model_label, "planner_coder_reviewer",
             f"P={thinking_level_planner}, C={thinking_level_coder}, R={thinking_level_reviewer}",
             total_time, final_state, rmse_result, baseline["rmse_normalized"], result_json,
+            tracker=tracker,
         )
         save_results(scenario_id, ret)
         return ret
@@ -612,187 +754,6 @@ def run_multi_gemini_scenario(
     finally:
         close_scenario_log()
 
-def run_hybrid_gemini_scenario(
-        baseline: dict,
-        scenario_id: str,
-        scenario_name: str,
-        max_iterations: int = 15,
-        thinking_level_planner: str="high",
-        thinking_level_reviewer: str="medium",
-) -> dict:
-    import time
-    from langgraph.graph import StateGraph, END
-    from langgraph.prebuilt import ToolNode
-    from langchain_core.messages import HumanMessage, AIMessage
-
-    from src.config import GEMINI_MODEL_ID, GEMINI_TOKEN_BUDGET, TASK_PROMPT, RESULTS_DIR
-    from src.state import AgentState
-    from src.budget_tracker import GeminiBudgetTracker
-    from src.agents.gemini_agent import make_gemini_agent_node
-    from src.tools.code_executor import reset_namespace, get_executor_tool
-    from src.tools.eda_tools import EDA_TOOLS
-    from src.evaluation.result_format import extract_result
-    from src.evaluation.metrics import compute_rmse
-    from src.logging_utils import open_scenario_log, close_scenario_log, log_step, relative_path
-    from src.agents.local_agent import make_local_agent_node
-    from src.config import MODEL_E2B
-    from src.evaluation.result_format import RESULT_SCHEMA_INSTRUCTIONS
-
-    PLANNER_INSTRUCTIONS = f"""\
-    You are the Planner coordinating a hybrid AI Data Science pipeline.
-    A local language model will execute your instructions as code.
-    
-    {TASK_PROMPT}
-    
-    Rules:
-    - Output a single, concise instruction for the NEXT step only.
-      (e.g. "Load the dataset and print shape, dtypes, and first 5 rows.")
-    - Be specific enough that a code-writing model can implement it directly.
-    - Do NOT write code yourself. Only instruct.
-    - Track progress in your response by prefixing with the step number.
-    - When you believe all steps are complete, output: PIPELINE_COMPLETE
-    """
-
-    REVIEWER_INSTRUCTIONS = """\
-    You are the Reviewer in a hybrid Data Science pipeline.
-    A local model executed code; you are reviewing the output.
-    
-    Rules:
-    - If the output is correct and the step is complete: APPROVED
-    - If there are errors or the step is incomplete: describe what needs fixing (1-2 sentences)
-    - If the entire pipeline is complete and predictions have been output in JSON: ALL_COMPLETE
-    - Do NOT write code.
-    """
-
-    log_path = open_scenario_log(scenario_id, RESULTS_DIR)
-    try:
-        log_step(f"\n{'*'*70}")
-        log_step(f"STARTING {scenario_name}")
-        log_step(f"Log: {relative_path(log_path)}")
-        log_step(f"{'*'*70}\n")
-
-        reset_namespace()
-        tracker     = GeminiBudgetTracker(GEMINI_TOKEN_BUDGET)
-        python_repl = get_executor_tool()
-        all_tools   = [python_repl] + EDA_TOOLS
-        tool_node   = ToolNode(all_tools)
-
-        planner_node  = make_gemini_agent_node("Planner",  PLANNER_INSTRUCTIONS,  tracker, [], thinking_level=thinking_level_planner,  thinking_budget=8192, bind_tools=False)
-        reviewer_node = make_gemini_agent_node("Reviewer", REVIEWER_INSTRUCTIONS, tracker, [], thinking_level=thinking_level_reviewer, thinking_budget=8192, bind_tools=False)
-
-        raw_local_node, n_ctx = make_local_agent_node(
-            model_path=MODEL_E2B,
-            model_label="Gemma-4-E2B-Coder",
-            use_self_memory=False,
-        )
-
-        def local_coder_wrapper(state: AgentState) -> dict:
-            """Pass only the latest planner instruction to the local model."""
-            messages = state.get("messages", [])
-            instruction = ""
-            for msg in reversed(messages):
-                if isinstance(msg, AIMessage) and msg.content:
-                    instruction = msg.content
-                    break
-            if not instruction:
-                for msg in reversed(messages):
-                    if isinstance(msg, HumanMessage):
-                        instruction = msg.content or ""
-                        break
-
-            tool_output = ""
-            for msg in reversed(messages):
-                if hasattr(msg, "type") and msg.type == "tool":
-                    tool_output = f"\n[Previous tool output]:\n{msg.content}"
-                    break
-
-            coder_prompt = (
-                f"Instruction from Planner:\n{instruction}\n"
-                f"{tool_output}\n\n"
-                f"Write Python code to complete this step. Print all outputs.\n\n"
-                f"{RESULT_SCHEMA_INSTRUCTIONS}"
-            )
-
-            minimal_state = {**state, "messages": [HumanMessage(content=coder_prompt)]}
-            return raw_local_node(minimal_state)
-
-        grace_warn_node, grace_final_node = make_grace_nodes(AgentState)
-
-        # ── Routing ──────────────────────────────────────────────────────────
-        def route_after_local_coder(state: AgentState):
-            messages = state.get("messages", [])
-            if not messages:
-                return END
-            last = messages[-1]
-            if tracker.is_exhausted():
-                return END
-            if hasattr(last, "tool_calls") and last.tool_calls:
-                return "tools"
-            content = (last.content or "").upper()
-            if "ALL_COMPLETE" in content:
-                return END
-            return "reviewer"
-
-        def route_after_reviewer(state: AgentState):
-            messages = state.get("messages", [])
-            if not messages:
-                return END
-            it   = state.get("iteration_count", 0)
-            step = state.get("current_step", "")
-            content = (messages[-1].content or "").upper()
-
-            if tracker.is_exhausted():
-                return END
-            if "ALL_COMPLETE" in content or "PIPELINE_COMPLETE" in content:
-                return END
-            if step == "grace_final":
-                return END
-            if it >= max_iterations - 1:
-                return "grace_final"
-            if it >= max_iterations - 2:
-                return "grace_warn"
-            return "planner"
-
-        workflow = StateGraph(AgentState)
-        workflow.add_node("planner",      planner_node)
-        workflow.add_node("local_coder",  local_coder_wrapper)
-        workflow.add_node("tools",        tool_node)
-        workflow.add_node("reviewer",     reviewer_node)
-        workflow.add_node("grace_warn",   grace_warn_node)
-        workflow.add_node("grace_final",  grace_final_node)
-
-        workflow.set_entry_point("planner")
-        workflow.add_edge("planner", "local_coder")
-        workflow.add_conditional_edges(
-            "local_coder", route_after_local_coder,
-            {"tools": "tools", "reviewer": "reviewer", END: END},
-        )
-        workflow.add_edge("tools", "local_coder")
-        workflow.add_conditional_edges(
-            "reviewer", route_after_reviewer,
-            {"planner": "planner", "grace_warn": "grace_warn",
-             "grace_final": "grace_final", END: END},
-        )
-        workflow.add_edge("grace_warn",  "local_coder")
-        workflow.add_edge("grace_final", "local_coder")
-        graph = workflow.compile()
-
-        final_state, rmse_result, result_json, total_time = run_gemini_agent(
-            graph, baseline, TASK_PROMPT, max_iterations, scenario_name
-        )
-
-        ret = build_return_dict(
-            scenario_name,
-            f"{GEMINI_MODEL_ID} + {Path(MODEL_E2B).name}",
-            "hybrid_planner_local_coder_reviewer",
-            f"P={thinking_level_planner}, C=local, R={thinking_level_reviewer}",
-            total_time, final_state, rmse_result, baseline["rmse_normalized"], result_json,
-        )
-        save_results(scenario_id, ret)
-        return ret
-
-    finally:
-        close_scenario_log()
 
 # ---------------------------------------------------------------------------
 # Summary printing
@@ -805,6 +766,13 @@ def print_scenario_summary(
     rmse_result: Optional[dict],
     baseline_rmse: float,
 ) -> None:
+    """
+    Print a formatted summary of a completed scenario to the log.
+
+    Outputs per-step timings, RMSE (normalised and original scale),
+    comparison against the DummyRegressor baseline, and total token usage
+    (for Gemini scenarios).  All output goes via log_step().
+    """
     sep = "#" * 70
     log_step(f"\n{sep}")
     log_step(f"SCENARIO: {scenario_name}")
@@ -840,6 +808,9 @@ def print_scenario_summary(
     tokens_used = final_state.get("tokens_used", 0)
     if tokens_used:
         log_step(f"\n  Tokens used: {tokens_used:,}")
+        cost = final_state.get("cost_usd")
+        if cost is not None:
+            log_step(f"  Cost:        ${cost:.6f}")
 
     log_step(sep + "\n")
 
@@ -876,7 +847,16 @@ def build_return_dict(
     rmse_result: Optional[dict],
     baseline_rmse: float,
     result_json: Optional[dict],
+    tracker=None,
 ) -> dict:
+    """
+    Build the standardised result dict used across all scenarios.
+
+    This dict is saved to JSON and collected into the notebook comparison table.
+    Fields include scenario metadata, timing, RMSE (normalised + original scale),
+    baseline comparison, token usage, cost (if tracker provided), and a preview
+    of the raw predictions.
+    """
     agent_rmse = rmse_result.get("rmse_normalized") if rmse_result else None
     orig_rmse  = rmse_result.get("rmse_original_scale") if rmse_result else None
     comparison = compare_to_baseline(agent_rmse, baseline_rmse) if agent_rmse else {}
@@ -889,6 +869,8 @@ def build_return_dict(
         "total_time_s":        round(total_time, 2),
         "tokens_used":         final_state.get("tokens_used", 0),
         "iterations":          final_state.get("iteration_count", 0),
+        "cost_usd":            tracker.cost_usd if tracker else None,
+        "cost_breakdown":      tracker.cost_breakdown() if tracker else {},
         "rmse_normalized":     agent_rmse,
         "rmse_original_scale": orig_rmse,
         "vs_baseline_pct":     comparison.get("vs_baseline_pct"),

@@ -19,7 +19,14 @@ RESULTS_DIR.mkdir(exist_ok=True)
 # ---------------------------------------------------------------------------
 # Model IDs
 # ---------------------------------------------------------------------------
-GEMINI_MODEL_ID = "gemini-3-flash-preview"
+GEMINI_MODEL_ID       = "gemini-3.1-flash-lite-preview"   # default (cheaper, faster)
+GEMINI_MODEL_ID_FLASH = "gemini-3-flash-preview"           # for planner (S10) and S09
+
+# Per-million-token costs (input, output) in USD
+MODEL_COSTS: dict[str, tuple[float, float]] = {
+    "gemini-3-flash-preview":          (0.50, 3.00),
+    "gemini-3.1-flash-lite-preview":   (0.25, 1.50),
+}
 
 # ---------------------------------------------------------------------------
 # Evaluation constants  (mirror reference notebook exactly)
@@ -32,7 +39,7 @@ RANDOM_STATE      = 452543634
 # ---------------------------------------------------------------------------
 # Gemini budget
 # ---------------------------------------------------------------------------
-GEMINI_TOKEN_BUDGET = 500_000   # total tokens allowed across a full scenario run
+GEMINI_TOKEN_BUDGET = 200_000   # total tokens allowed across a full scenario run
 
 # ---------------------------------------------------------------------------
 # VRAM constants
@@ -160,7 +167,7 @@ def compute_context_limit(model_path: str | Path) -> int:
         f"         available : {available/1024**2:.0f} MB\n"
         f"         kv/token  : {kv_per_token/1024:.1f} KB  "
         f"({n_layers} layers × {n_kv_heads} KV heads × {head_dim} head_dim × 2 × fp16)\n"
-        f"         → n_ctx   : {n_ctx}"
+        f"         -> n_ctx   : {n_ctx}"
     )
     return n_ctx
 
@@ -189,26 +196,86 @@ TASK_PROMPT = """\
 You are given access to a time series dataset containing hourly \
 environmental and meteorological measurements.
 
-Your task:
-1. Explore the data, run print(df.shape) and print(df.dtypes) first
-2. Clean the data, fill NaN values, encode any categorical columns
-3. Engineer temporal features if useful; normalize numeric columns
-4. Split temporally — train 80%, validation 10%, test 10% (no shuffling)
-5. Train a regression model to predict the numeric target column 24 hours ahead
-   using a 100-hour sliding lookback window.
-   Window rule: for window [i : i+100], the target is the value at row i+100+24.
-   Build sequences: for i in range(len(data) - 100 - 24): X.append(data[i:i+100]); y.append(data[i+100+24])
-6. Output your validation-set predictions in the JSON format shown below
+Your task — follow these steps EXACTLY as written. Do NOT deviate.
 
-Do NOT ask what this dataset is. Work entirely from what you observe.
-Proceed step by step — one code block per turn, read the output before writing the next.
+STEP 1 — Explore the data:
+  check data shape, data types and check for missing values
+
+STEP 2 — Clean (follow this exact order):
+  # a) Drop the row-index column if present
+  if "No" in df.columns:
+      df.drop("No", axis=1, inplace=True)
+  # b) Encode categorical columns as integers
+  for col in df.select_dtypes(include="object").columns:
+      df[col] = df[col].astype("category").cat.codes
+  # c) Forward-fill the target, then drop remaining NaN rows
+  df["pm2.5"] = df["pm2.5"].ffill()
+  df.dropna(inplace=True)
+  df_clean = df.copy()
+  print("df_clean shape:", df_clean.shape)  # expected: ~43800 rows
+
+STEP 3 — Temporal row split (use this formula exactly):
+  n       = len(df_clean)
+  n_test  = int(n * 0.1)
+  n_valid = int(n * 0.1)
+  n_train = n - n_valid - n_test
+  train_rows = df_clean.iloc[:n_train]
+  val_rows   = df_clean.iloc[n_train : n_train + n_valid]
+  test_rows  = df_clean.iloc[n_train + n_valid:]
+  print(len(train_rows), len(val_rows), len(test_rows))
+  # Expected: 35040 train, 4380 val, 4380 test
+
+STEP 4 — Normalize (fit on train only):
+  from sklearn.preprocessing import MinMaxScaler
+  scaler = MinMaxScaler()
+  train_arr = scaler.fit_transform(train_rows)
+  val_arr   = scaler.transform(val_rows)
+
+STEP 5 — Build sliding windows PER SPLIT (DO NOT window the full dataset):
+  WINDOW = 100; GAP = 23
+  target_col = list(df_clean.columns).index("pm2.5")
+  X_train, y_train = [], []
+  for i in range(len(train_arr) - WINDOW - GAP):
+      X_train.append(train_arr[i:i+WINDOW].flatten())
+      y_train.append(train_arr[i+WINDOW+GAP, target_col])
+  X_val, y_val = [], []
+  for i in range(len(val_arr) - WINDOW - GAP):
+      X_val.append(val_arr[i:i+WINDOW].flatten())
+      y_val.append(val_arr[i+WINDOW+GAP, target_col])
+  X_train = np.array(X_train); y_train = np.array(y_train)
+  X_val   = np.array(X_val);   y_val   = np.array(y_val)
+  print("X_train:", X_train.shape, "X_val:", X_val.shape)
+  # Expected: X_val shape (4257, ...)
+
+STEP 6 — Train a regression model:
+  Fit on (X_train, y_train). Evaluate on (X_val, y_val).
+  from sklearn.metrics import mean_squared_error
+  rmse = mean_squared_error(y_val, preds, squared=False)
+  print("Val RMSE (normalized):", rmse)
+  print("n_predictions:", len(preds))
+  # Baseline DummyRegressor achieves 0.0987 — your model MUST beat this.
+  # Target: RMSE <= 0.07
+
+STEP 7 — Output predictions in normalized [0,1] scale.
+  DO NOT inverse_transform. Predictions must stay in the normalized scale.
+
+CRITICAL RULES:
+- Step 2 dropna is mandatory — removes leading rows that ffill cannot fill (~24 rows).
+  Skipping causes a row-count mismatch with the evaluation baseline.
+- Use the exact split formula in Step 3 — yields 35040/4380/4380.
+- Build windows on each split SEPARATELY (train_arr and val_arr independently).
+  NEVER window the full dataset then split by index.
+- n_predictions in your JSON MUST equal len(X_val) = 4257.
+
+Proceed step by step — one code block per turn. Read each output before the next step.
+This is a multi-step agentic process. Carry forward all variables between turns.
 
 Your final output MUST be a JSON code block in exactly this format:
 ```json
 {
   "status": "complete",
   "model_description": "XGBoost with 100-hour sliding window",
-  "predictions": [12.5, 14.2, 9.8],
+  "predictions": [0.12, 0.14, 0.09],
   "n_predictions": 4257
 }
 ```

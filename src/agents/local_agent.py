@@ -25,9 +25,8 @@ from src.evaluation.result_format import RESULT_SCHEMA_INSTRUCTIONS
 from src.logging_utils import log_step, log_verbose, relative_path
 from src.scenarios._common import GRACE_FINAL_PROMPT
 
-# Caps for self-memory mode inputs to prevent context overflow
-_MAX_MEMORY_CHARS   = 4000   # ~1000 tokens
-_MAX_TOOL_OUT_CHARS = 3000   # ~750 tokens
+# Dynamic caps for self-memory mode are computed per-model inside
+# make_local_agent_node() proportional to n_ctx — see that function.
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +106,19 @@ def _trim_chat_messages(chat_messages: list, n_ctx: int) -> list:
     Heuristic context guard: if estimated prompt exceeds 80% of n_ctx,
     drop middle messages keeping system + first user + recent tail.
     Uses 4 chars ≈ 1 token as a rough estimate.
+
+    What is always preserved (untouchable):
+      index 0 — system message (full task description, schema, context warnings)
+      index 1 — first user message (initial trigger, e.g. "run df.shape …")
+      recent tail — the newest messages that fit the remaining budget, added
+                    newest-first; this includes the agent's last response and
+                    the most recent tool output.
+
+    What can be dropped:
+      Middle messages (older code attempts and their outputs), oldest first.
+      After aggressive trimming the model loses history of prior failed
+      approaches but always retains the task specification and its last
+      exchange with the tool.
     """
     chars_budget = int(n_ctx * 0.80) * 4
     if sum(len(str(m["content"])) for m in chat_messages) <= chars_budget:
@@ -123,8 +135,7 @@ def _trim_chat_messages(chat_messages: list, n_ctx: int) -> list:
         if running + msg_len <= remaining:
             kept.insert(0, msg)
             running += msg_len
-        else:
-            break
+        # Do NOT break — continue scanning older messages that may be small enough to fit
 
     n_dropped = len(rest) - len(kept)
     if n_dropped:
@@ -228,9 +239,9 @@ def _log_step_dialogue(
     )
     log_step(header)
     log_verbose(
-        f"\n{'─' * 20} Step #{step_num} {'─' * 20}\n"
-        f"USER: {new_user_msg}\n\n"
-        f"ASSISTANT:\n{content}\n"
+        f"\n{'─' * 20} [{model_label}] Step #{step_num} {'─' * 20}\n"
+        f"CONTEXT:\n{new_user_msg}\n\n"
+        f"[{model_label}]:\n{content}\n"
     )
 
 
@@ -295,6 +306,14 @@ def make_local_agent_node(
 
     stop_tokens = ["<|end|>", "<end_of_turn>", "</s>", "<eos>"]
 
+    # Dynamic self-memory caps — scale with the model's actual context window.
+    # Using fixed global constants would over-truncate for large-context models
+    # (e.g. 16K ctx) and under-protect small ones.
+    #   30% of n_ctx → memory block   (~4,800 chars for 4K ctx, ~19K for 16K)
+    #   25% of n_ctx → tool output    (~4,000 chars for 4K ctx, ~16K for 16K)
+    _mem_chars_max      = int(n_ctx * 0.30) * 4
+    _tool_out_chars_max = int(n_ctx * 0.25) * 4
+
     def agent_node(state: dict) -> dict:
         start    = time.time()
         messages = state.get("messages", [])
@@ -306,12 +325,12 @@ def make_local_agent_node(
             tool_output = _get_last_tool_output(messages)
 
             # Cap inputs to prevent self-memory context overflow
-            if len(memory) > _MAX_MEMORY_CHARS:
-                log_step(f"  [self-memory] Memory truncated {len(memory)} → {_MAX_MEMORY_CHARS} chars")
-                memory = memory[:_MAX_MEMORY_CHARS]
-            if len(tool_output) > _MAX_TOOL_OUT_CHARS:
-                log_step(f"  [self-memory] Tool output truncated {len(tool_output)} → {_MAX_TOOL_OUT_CHARS} chars")
-                tool_output = tool_output[:_MAX_TOOL_OUT_CHARS]
+            if len(memory) > _mem_chars_max:
+                log_step(f"  [self-memory] Memory truncated {len(memory)} -> {_mem_chars_max} chars")
+                memory = memory[:_mem_chars_max]
+            if len(tool_output) > _tool_out_chars_max:
+                log_step(f"  [self-memory] Tool output truncated {len(tool_output)} -> {_tool_out_chars_max} chars")
+                tool_output = tool_output[:_tool_out_chars_max]
 
             tool_section  = f"\n\n[LAST TOOL OUTPUT]\n{tool_output}" if tool_output else ""
             user_content  = f"[YOUR MEMORY]\n{memory}{tool_section}"

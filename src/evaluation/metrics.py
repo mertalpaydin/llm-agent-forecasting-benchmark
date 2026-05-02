@@ -64,6 +64,36 @@ def compute_rmse(
     return result
 
 
+def compute_rmse_auto_scale(predictions: list, baseline: dict) -> dict:
+    """
+    Compare agent predictions to baseline ground truth, auto-detecting scale.
+
+    If max(predictions) > 5.0 the predictions are assumed to be in original
+    µg/m³ units and compared to baseline['y_valid_original'].  Otherwise they
+    are treated as normalized [0,1] and compared to baseline['y_valid_rolled'].
+
+    Returns the same dict as compute_rmse(), always keyed by 'rmse_normalized'
+    (the value that is directly comparable to baseline['rmse_normalized']).
+    """
+    preds = np.array(predictions, dtype=float).flatten()
+    if preds.size == 0:
+        return {"rmse_normalized": None}
+
+    if preds.max() > 5.0:
+        # Original scale predictions — normalise before comparison so the
+        # result is directly comparable to baseline['rmse_normalized'].
+        pm25_scaler = baseline.get("pm25_scaler")
+        if pm25_scaler is not None:
+            preds_norm = pm25_scaler.transform(preds.reshape(-1, 1)).flatten()
+        else:
+            preds_norm = preds
+        y_true = baseline["y_valid_rolled"]
+        return compute_rmse(y_true, preds_norm, normalizer=pm25_scaler)
+    else:
+        y_true = baseline["y_valid_rolled"]
+        return compute_rmse(y_true, preds, normalizer=baseline.get("pm25_scaler"))
+
+
 def compare_to_baseline(agent_rmse: float, baseline_rmse: float) -> dict:
     """
     Returns improvement/degradation of agent vs. DummyRegressor baseline.

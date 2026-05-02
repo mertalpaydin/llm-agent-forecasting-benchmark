@@ -100,7 +100,11 @@ def log_verbose(text: str) -> None:
 
 def log_step(text: str) -> None:
     """Write to BOTH notebook stdout AND log file."""
-    print(text)
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        # Windows console may not support all Unicode — fall back to ASCII-safe output
+        print(text.encode("ascii", errors="replace").decode("ascii"))
     if _current_log is not None:
         try:
             _current_log.write(text)
