@@ -1,0 +1,44 @@
+{
+  "scenario": "04 \u2014 Gemini Flash Lite | Single Agent | Minimal Thinking",
+  "model": "gemini-3.1-flash-lite-preview",
+  "architecture": "single_agent",
+  "thinking": "minimal",
+  "total_time_s": 719.99,
+  "tokens_used": 60139,
+  "iterations": 10,
+  "cost_usd": 0.017376,
+  "cost_breakdown": {
+    "gemini-3.1-flash-lite-preview": {
+      "input_tokens": 58266,
+      "output_tokens": 1873,
+      "cost_usd": 0.017376
+    }
+  },
+  "rmse_normalized": 0.084715,
+  "rmse_original_scale": 84.2071,
+  "vs_baseline_pct": -14.16,
+  "status": "complete",
+  "model_description": "XGBoost with 100-hour sliding window, 1000 estimators, 0.01 learning rate",
+  "predictions_preview": [
+    0.16515755653381348,
+    0.1605471968650818,
+    0.15292860567569733,
+    0.15208938717842102,
+    0.14232631027698517,
+    0.1344517469406128,
+    0.1510334014892578,
+    0.1358584761619568,
+    0.1335039883852005,
+    0.09938259422779083,
+    0.09550618380308151,
+    0.0769774317741394,
+    0.07075535506010056,
+    0.10659585893154144,
+    0.12852858006954193,
+    0.13130544126033783,
+    0.14033250510692596,
+    0.14676259458065033,
+    0.14049023389816284,
+    0.17236216366291046
+  ]
+}

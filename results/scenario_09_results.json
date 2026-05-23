@@ -1,0 +1,44 @@
+{
+  "scenario": "09 \u2014 Domain Expert Pipeline",
+  "model": "DE=gemini-3-flash-preview / M=gemini-3-flash-preview",
+  "architecture": "domain_expert",
+  "thinking": "DE=high, M=high",
+  "total_time_s": 46.55,
+  "tokens_used": 62469,
+  "iterations": 10,
+  "cost_usd": 0.044172,
+  "cost_breakdown": {
+    "gemini-3-flash-preview": {
+      "input_tokens": 57294,
+      "output_tokens": 5175,
+      "cost_usd": 0.044172
+    }
+  },
+  "rmse_normalized": 0.131986,
+  "rmse_original_scale": 131.1946,
+  "vs_baseline_pct": 33.73,
+  "status": "complete",
+  "model_description": "LightGBM Regressor on flattened 24h windows",
+  "predictions_preview": [
+    0.11524213618006401,
+    0.15393768503339428,
+    0.16755715711247704,
+    0.17436313615671897,
+    0.18217592675430586,
+    0.17749481257881444,
+    0.14116036482189107,
+    0.17297639590861316,
+    0.19561844071968912,
+    0.08078142518888926,
+    0.11000519166558743,
+    0.09957101124204533,
+    0.10223122924830035,
+    0.10094990947887791,
+    0.1346923899056553,
+    0.1334735758360256,
+    0.13699280127614585,
+    0.15432000731893913,
+    0.1712247682359785,
+    0.1884211594973602
+  ]
+}

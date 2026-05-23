@@ -1,0 +1,23 @@
+{
+  "scenario": "05 \u2014 Gemini Flash Lite | Single Agent | High Thinking",
+  "model": "gemini-3.1-flash-lite-preview",
+  "architecture": "single_agent",
+  "thinking": "high",
+  "total_time_s": 1363.92,
+  "tokens_used": 96119,
+  "iterations": 12,
+  "cost_usd": 0.031806,
+  "cost_breakdown": {
+    "gemini-3.1-flash-lite-preview": {
+      "input_tokens": 89898,
+      "output_tokens": 6221,
+      "cost_usd": 0.031806
+    }
+  },
+  "rmse_normalized": null,
+  "rmse_original_scale": null,
+  "vs_baseline_pct": null,
+  "status": "failed",
+  "model_description": "",
+  "predictions_preview": []
+}

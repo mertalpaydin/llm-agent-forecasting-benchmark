@@ -153,6 +153,7 @@ def build_local_single_agent_graph(state_class, agent_node, tool_node, max_itera
         from langchain_core.messages import ToolMessage
         messages = state.get("messages", [])
         step = state.get("current_step", "")
+        it   = state.get("iteration_count", 0)
         for msg in reversed(messages):
             if isinstance(msg, ToolMessage):
                 content = msg.content or ""
@@ -162,6 +163,13 @@ def build_local_single_agent_graph(state_class, agent_node, tool_node, max_itera
         # After grace_final the agent gets exactly one tool call — always end after it.
         if step == "grace_final":
             return END
+        # Enforce the iteration cap even when tool calls are pending.
+        # Without this, an agent that always emits a tool call bypasses should_continue's
+        # grace checks entirely and loops past max_iterations indefinitely.
+        if it >= max_iterations - 1:
+            return "grace_final"
+        if it >= max_iterations - 2:
+            return "grace_warn"
         return "agent"
 
     workflow = StateGraph(state_class)
@@ -175,7 +183,10 @@ def build_local_single_agent_graph(state_class, agent_node, tool_node, max_itera
         {"tools": "tools", "grace_warn": "grace_warn",
          "grace_final": "grace_final", END: END},
     )
-    workflow.add_conditional_edges("tools", route_after_tools, {"agent": "agent", END: END})
+    workflow.add_conditional_edges(
+        "tools", route_after_tools,
+        {"agent": "agent", "grace_warn": "grace_warn", "grace_final": "grace_final", END: END},
+    )
     workflow.add_edge("grace_warn",  "agent")
     workflow.add_edge("grace_final", "agent")
     return workflow.compile()
@@ -491,6 +502,7 @@ def run_single_gemini_scenario(
             from langchain_core.messages import ToolMessage
             messages = state.get("messages", [])
             step = state.get("current_step", "")
+            it   = state.get("iteration_count", 0)
             for msg in reversed(messages):
                 if isinstance(msg, ToolMessage):
                     content = msg.content or ""
@@ -499,6 +511,11 @@ def run_single_gemini_scenario(
                     break
             if step == "grace_final":
                 return END
+            # Enforce the iteration cap even when tool calls are pending.
+            if it >= max_iterations - 1:
+                return "grace_final"
+            if it >= max_iterations - 2:
+                return "grace_warn"
             return "agent"
 
         workflow = StateGraph(AgentState)
@@ -512,7 +529,10 @@ def run_single_gemini_scenario(
             {"tools": "tools", "grace_warn": "grace_warn",
              "grace_final": "grace_final", END: END},
         )
-        workflow.add_conditional_edges("tools", route_after_tools, {"agent": "agent", END: END})
+        workflow.add_conditional_edges(
+            "tools", route_after_tools,
+            {"agent": "agent", "grace_warn": "grace_warn", "grace_final": "grace_final", END: END},
+        )
         workflow.add_edge("grace_warn",  "agent")
         workflow.add_edge("grace_final", "agent")
         graph = workflow.compile()

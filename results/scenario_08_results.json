@@ -1,0 +1,49 @@
+{
+  "scenario": "08 \u2014 Iterative Explorer (Fixed S07)",
+  "model": "P=gemini-3-flash-preview / C+R=gemini-3.1-flash-lite-preview",
+  "architecture": "iterative_explorer",
+  "thinking": "P=high, C=minimal, R=low",
+  "total_time_s": 2485.34,
+  "tokens_used": 112245,
+  "iterations": 20,
+  "cost_usd": 0.036341,
+  "cost_breakdown": {
+    "gemini-3-flash-preview": {
+      "input_tokens": 2794,
+      "output_tokens": 1114,
+      "cost_usd": 0.004739
+    },
+    "gemini-3.1-flash-lite-preview": {
+      "input_tokens": 104723,
+      "output_tokens": 3614,
+      "cost_usd": 0.031602
+    }
+  },
+  "rmse_normalized": 0.086713,
+  "rmse_original_scale": 86.1926,
+  "vs_baseline_pct": -12.14,
+  "status": "complete",
+  "model_description": "XGBoost with 100-hour sliding window",
+  "predictions_preview": [
+    0.18985183537006378,
+    0.17732512950897217,
+    0.1614564061164856,
+    0.14727024734020233,
+    0.12389025837182999,
+    0.12386069446802139,
+    0.12608541548252106,
+    0.11417566984891891,
+    0.11521711945533752,
+    0.1197442039847374,
+    0.1241288036108017,
+    0.09408706426620483,
+    0.07089198380708694,
+    0.10977999866008759,
+    0.14978167414665222,
+    0.14378857612609863,
+    0.1606626957654953,
+    0.16671323776245117,
+    0.17275673151016235,
+    0.18165691196918488
+  ]
+}

@@ -1,17 +1,22 @@
 {
-  "scenario": "07 \u2014 Gemini Flash Lite | Single Agent | Minimal Thinking",
-  "model": "gemini-3.1-flash-lite-preview",
-  "architecture": "single_agent",
-  "thinking": "minimal",
-  "total_time_s": 7.05,
-  "tokens_used": 20991,
-  "iterations": 4,
-  "cost_usd": 0.006638,
+  "scenario": "07 \u2014 Gemini | Planner(Flash-High)->Coder(Lite-Min)->Reviewer(Lite-Low)",
+  "model": "P=gemini-3-flash-preview / C+R=gemini-3.1-flash-lite-preview",
+  "architecture": "planner_coder_reviewer",
+  "thinking": "P=high, C=minimal, R=low",
+  "total_time_s": 30.73,
+  "tokens_used": 144434,
+  "iterations": 15,
+  "cost_usd": 0.041773,
   "cost_breakdown": {
     "gemini-3.1-flash-lite-preview": {
-      "input_tokens": 19879,
-      "output_tokens": 1112,
-      "cost_usd": 0.006638
+      "input_tokens": 139099,
+      "output_tokens": 1348,
+      "cost_usd": 0.036797
+    },
+    "gemini-3-flash-preview": {
+      "input_tokens": 2794,
+      "output_tokens": 1193,
+      "cost_usd": 0.004976
     }
   },
   "rmse_normalized": 0.085659,

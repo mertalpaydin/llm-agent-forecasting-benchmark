@@ -1,0 +1,588 @@
+
+**********************************************************************
+STARTING 06 — Gemini Flash | Single Agent | High Thinking
+Log: results/scenario_06_log.txt
+**********************************************************************
+[Data Scientist] Step #1 | 2.57s | thinking=high | in=3,537 out=382 | remaining=196,081
+
+──────────────────── [Data Scientist] Step #1 ────────────────────
+CONTEXT:
+You are given access to a time series dataset containing hourly environmental and meteorological measurements.
+
+Your task — follow these steps EXACTLY as written. Do NOT deviate.
+
+STEP 1 — Explore the data:
+  check data shape, data types and check for missing values
+
+STEP 2 — Clean (follow this exact order):
+  # a) Drop the row-index column if present
+  if "No" in df.columns:
+      df.drop("No", axis=1, inplace=True)
+  # b) Encode categorical columns as integers
+  for col in df.select_dtypes(include="object").columns:
+      df[col] = df[col].astype("category").cat.codes
+  # c) Forward-fill the target, then drop remaining NaN rows
+  df["pm2.5"] = df["pm2.5"].ffill()
+  df.dropna(inplace=True)
+  df_clean = df.copy()
+  print("df_clean shape:", df_clean.shape)  # expected: ~43800 rows
+
+STEP 3 — Temporal row split (use this formula exactly):
+  n       = len(df_clean)
+  n_test  = int(n * 0.1)
+  n_valid = int(n * 0.1)
+  n_train = n - n_valid - n_test
+  train_rows = df_clean.iloc[:n_train]
+  val_rows   = df_clean.iloc[n_train : n_train + n_valid]
+  test_rows  = df_clean.iloc[n_train + n_valid:]
+  print(len(train_rows), len(val_rows), len(test_rows))
+  # Expected: 35040 train, 4380 val, 4380 test
+
+STEP 4 — Normalize (fit on train only):
+  from sklearn.preprocessing import MinMaxScaler
+  scaler = MinMaxScaler()
+  train_arr = scaler.fit_transform(train_rows)
+  val_arr   = scaler.transform(val_rows)
+
+STEP 5 — Build sliding windows PER SPLIT (DO NOT window the full dataset):
+  WINDOW = 100; GAP = 23
+  target_col = list(df_clean.columns).index("pm2.5")
+  X_train, y_train = [], []
+  for i in range(len(train_arr) - WINDOW - GAP):
+      X_train.append(train_arr[i:i+WINDOW].flatten())
+      y_train.append(train_arr[i+WINDOW+GAP, target_col])
+  X_val, y_val = [], []
+  for i in range(len(val_arr) - WINDOW - GAP):
+      X_val.append(val_arr[i:i+WINDOW].flatten())
+      y_val.append(val_arr[i+WINDOW+GAP, target_col])
+  X_train = np.array(X_train); y_train = np.array(y_train)
+  X_val   = np.array(X_val);   y_val   = np.array(y_val)
+  print("X_train:", X_train.shape, "X_val:", X_val.shape)
+  # Expected: X_val shape (4257, ...)
+
+STEP 6 — Train a regression model:
+  Fit on (X_train, y_train). Evaluate on (X_val, y_val).
+  import numpy as np
+  from sklearn.metrics import mean_squared_error
+  rmse = np.sqrt(mean_squared_error(y_val, preds))   # NOTE: do NOT use squared=False (unsupported)
+  print("Val RMSE (normalized):", rmse)
+  print("n_predictions:", len(preds))
+  # Baseline DummyRegressor achieves 0.0987 — your model MUST beat this.
+  # Target: RMSE <= 0.07
+
+STEP 7 — Output predictions in normalized [0,1] scale.
+  DO NOT inverse_transform. Predictions must stay in the normalized scale.
+
+CRITICAL RULES:
+- Step 2 dropna is mandatory — removes leading rows that ffill cannot fill (~24 rows).
+  Skipping causes a row-count mismatch with the evaluation baseline.
+- Use the exact split formula in Step 3 — yields 35040/4380/4380.
+- Build windows on each split SEPARATELY (train_arr and val_arr independently).
+  NEVER window the full dataset then split by index.
+- n_predictions in your JSON MUST equal len(X_val) = 4257.
+
+Proceed step by step — one code block per turn. Read each output before the next step.
+This is a multi-step agentic process. Carry forward all variables between turns.
+
+Your final output MUST be a JSON code block in exactly this format:
+```json
+{
+  "status": "complete",
+  "model_description": "XGBoost with 100-hour sliding window",
+  "predictions": [0.12, 0.14, 0.09],
+  "n_predictions": 4257
+}
+```
+
+
+[Data Scientist]:
+[calling eda_describe]
+```python
+{}
+```
+  -> tool call: eda_describe
+[Data Scientist] Step #2 | 1.60s | thinking=high | in=5,283 out=242 | remaining=190,556
+
+──────────────────── [Data Scientist] Step #2 ────────────────────
+CONTEXT:
+[Tool output]
+Shape: 43824 rows × 13 columns
+
+Column dtypes:
+No         int64
+year       int64
+month      int64
+day        int64
+hour       int64
+pm2.5    float64
+DEWP       int64
+TEMP     float64
+PRES     float64
+cbwd      object
+Iws      float64
+Is         int64
+Ir         int64
+
+Missing values per column:
+No          0
+year        0
+month       0
+day         0
+hour        0
+pm2.5    2067
+DEWP        0
+TEMP        0
+PRES        0
+cbwd        0
+Iws         0
+Is          0
+Ir          0
+
+Descriptive statistics:
+                  No          year         month           day          hour         pm2.5          DEWP          TEMP          PRES   cbwd           Iws            Is            Ir
+count   43824.000000  43824.000000  43824.000000  43824.000000  43824.000000  41757.000000  43824.000000  43824.000000  43824.000000  43824  43824.000000  43824.000000  43824.000000
+unique           NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN      4           NaN           NaN           NaN
+top              NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN     SE           NaN           NaN           NaN
+freq             NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN           NaN  15290           NaN           NaN           NaN
+mean    21912.500000   2012.000000      6.523549     15.727820     11.500000     98.613215      1.817246     12.448521   1016.447654    NaN     23.889140      0.052734      0.194916
+std     12651.043435      1.413842      3.448572      8.799425      6.922266     92.050387     14.433440     12.198613     10.268698    NaN     50.010635      0.760375      1.415867
+min         1.000000   2010.000000      1.000000      1.000000      0.000000      0.000000    -40.000000    -19.000000    991.000000    NaN      0.450000      0.000000      0.000000
+25%     10956.750000   2011.000000      4.000000      8.000000      5.750000     29.000000    -10.000000      2.000000   1008.000000    NaN      1.790000      0.000000      0.000000
+50%     21912.500000   2012.000000      7.000000     16.000000     11.500000     72.000000      2.000000     14.000000   1016.000000    NaN      5.370000      0.000000      0.000000
+75%     32868.250000   2013.000000     10.000000     23.000000     17.250000    137.000000     15.000000     23.000000   1025.000000    NaN     21.910000      0.000000      0.000000
+max     43824.000000   2014.000000     12.000000     31.000000     23.000000    994.000000     28.000000     42.000000   1046.000000    NaN    585.600000     27.000000     36.000000
+
+[Data Scientist]:
+[calling python_repl]
+```python
+import pandas as pd
+
+# a) Drop the row-index column if present
+if "No" in df.columns:
+    df.drop("No", axis=1, inplace=True)
+
+# b) Encode categorical columns as integers
+for col in df.select_dtypes(include="object").columns:
+    df[col] = df[col].astype("category").cat.codes
+
+# c) Forward-fill the target, then drop remaining NaN rows
+df["pm2.5"] = df["pm2.5"].ffill()
+df.dropna(inplace=True)
+df_clean = df.copy()
+
+print("df_clean shape:", df_clean.shape)
+print(df_clean.head())
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+df_clean shape: (43800, 12)
+    year  month  day  hour  pm2.5  DEWP  TEMP    PRES  cbwd   Iws  Is  Ir
+24  2010      1    2     0  129.0   -16  -4.0  1020.0     2  1.79   0   0
+25  2010      1    2     1  148.0   -15  -4.0  1020.0     2  2.68   0   0
+26  2010      1    2     2  159.0   -11  -5.0  1021.0     2  3.57   0   0
+27  2010      1    2     3  181.0    -7  -5.0  1022.0     2  5.36   1   0
+28  2010      1    2     4  138.0    -7  -5.0  1022.0     2  6.25   2   0
+[Data Scientist] Step #3 | 1.68s | thinking=high | in=5,818 out=213 | remaining=184,525
+
+──────────────────── [Data Scientist] Step #3 ────────────────────
+CONTEXT:
+[Tool output]
+df_clean shape: (43800, 12)
+    year  month  day  hour  pm2.5  DEWP  TEMP    PRES  cbwd   Iws  Is  Ir
+24  2010      1    2     0  129.0   -16  -4.0  1020.0     2  1.79   0   0
+25  2010      1    2     1  148.0   -15  -4.0  1020.0     2  2.68   0   0
+26  2010      1    2     2  159.0   -11  -5.0  1021.0     2  3.57   0   0
+27  2010      1    2     3  181.0    -7  -5.0  1022.0     2  5.36   1   0
+28  2010      1    2     4  138.0    -7  -5.0  1022.0     2  6.25   2   0
+
+[Data Scientist]:
+[calling python_repl]
+```python
+n       = len(df_clean)
+n_test  = int(n * 0.1)
+n_valid = int(n * 0.1)
+n_train = n - n_valid - n_test
+
+train_rows = df_clean.iloc[:n_train]
+val_rows   = df_clean.iloc[n_train : n_train + n_valid]
+test_rows  = df_clean.iloc[n_train + n_valid:]
+
+print(f"Train rows: {len(train_rows)}")
+print(f"Val rows: {len(val_rows)}")
+print(f"Test rows: {len(test_rows)}")
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+Train rows: 35040
+Val rows: 4380
+Test rows: 4380
+[Data Scientist] Step #4 | 1.32s | thinking=high | in=6,072 out=125 | remaining=178,328
+
+──────────────────── [Data Scientist] Step #4 ────────────────────
+CONTEXT:
+[Tool output]
+Train rows: 35040
+Val rows: 4380
+Test rows: 4380
+
+[Data Scientist]:
+[calling python_repl]
+```python
+from sklearn.preprocessing import MinMaxScaler
+
+scaler = MinMaxScaler()
+train_arr = scaler.fit_transform(train_rows)
+val_arr   = scaler.transform(val_rows)
+
+print("train_arr shape:", train_arr.shape)
+print("val_arr shape:", val_arr.shape)
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+train_arr shape: (35040, 12)
+val_arr shape: (4380, 12)
+[Data Scientist] Step #5 | 2.26s | thinking=high | in=6,243 out=361 | remaining=171,724
+
+──────────────────── [Data Scientist] Step #5 ────────────────────
+CONTEXT:
+[Tool output]
+train_arr shape: (35040, 12)
+val_arr shape: (4380, 12)
+
+[Data Scientist]:
+[calling python_repl]
+```python
+import numpy as np
+
+WINDOW = 100
+GAP = 23
+target_col = list(df_clean.columns).index("pm2.5")
+
+X_train, y_train = [], []
+for i in range(len(train_arr) - WINDOW - GAP):
+    X_train.append(train_arr[i:i+WINDOW].flatten())
+    y_train.append(train_arr[i+WINDOW+GAP, target_col])
+
+X_val, y_val = [], []
+for i in range(len(val_arr) - WINDOW - GAP):
+    X_val.append(val_arr[i:i+WINDOW].flatten())
+    y_val.append(val_arr[i+WINDOW+GAP, target_col])
+
+X_train = np.array(X_train)
+y_train = np.array(y_train)
+X_val   = np.array(X_val)
+y_val   = np.array(y_val)
+
+print("X_train shape:", X_train.shape)
+print("y_train shape:", y_train.shape)
+print("X_val shape:", X_val.shape)
+print("y_val shape:", y_val.shape)
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+X_train shape: (34917, 1200)
+y_train shape: (34917,)
+X_val shape: (4257, 1200)
+y_val shape: (4257,)
+[Data Scientist] Step #6 | 1.88s | thinking=high | in=6,678 out=231 | remaining=164,815
+
+──────────────────── [Data Scientist] Step #6 ────────────────────
+CONTEXT:
+[Tool output]
+X_train shape: (34917, 1200)
+y_train shape: (34917,)
+X_val shape: (4257, 1200)
+y_val shape: (4257,)
+
+[Data Scientist]:
+[calling python_repl]
+```python
+import xgboost as xgb
+from sklearn.metrics import mean_squared_error
+
+model = xgb.XGBRegressor(n_estimators=200, max_depth=6, learning_rate=0.1, n_jobs=-1, random_state=42)
+model.fit(X_train, y_train)
+
+preds = model.predict(X_val)
+rmse = np.sqrt(mean_squared_error(y_val, preds))
+
+print("Val RMSE (normalized):", rmse)
+print("n_predictions:", len(preds))
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+Val RMSE (normalized): 0.08747343940477767
+n_predictions: 4257
+[Data Scientist] Step #7 | 2.44s | thinking=high | in=6,957 out=262 | remaining=157,596
+
+──────────────────── [Data Scientist] Step #7 ────────────────────
+CONTEXT:
+[Tool output]
+Val RMSE (normalized): 0.08747343940477767
+n_predictions: 4257
+
+[Data Scientist]:
+[calling python_repl]
+```python
+import lightgbm as lgb
+
+lgbm_model = lgb.LGBMRegressor(n_estimators=1000, learning_rate=0.05, num_leaves=31, n_jobs=1, random_state=42)
+lgbm_model.fit(X_train, y_train)
+
+lgbm_preds = lgbm_model.predict(X_val)
+lgbm_rmse = np.sqrt(mean_squared_error(y_val, lgbm_preds))
+
+print("LightGBM Val RMSE (normalized):", lgbm_rmse)
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+LightGBM Val RMSE (normalized): 0.08830448906057645
+[stderr]:
+C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\utils\validation.py:2749: UserWarning: X does not have valid feature names, but LGBMRegressor was fitted with feature names
+  warnings.warn(
+[Data Scientist] Step #8 | 3.36s | thinking=high | in=7,342 out=465 | remaining=149,789
+
+──────────────────── [Data Scientist] Step #8 ────────────────────
+CONTEXT:
+[Tool output]
+LightGBM Val RMSE (normalized): 0.08830448906057645
+[stderr]:
+C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\utils\validation.py:2749: UserWarning: X does not have valid feature names, but LGBMRegressor was fitted with feature names
+  warnings.warn(
+
+[Data Scientist]:
+[calling python_repl]
+```python
+model_v2 = xgb.XGBRegressor(n_estimators=1000, max_depth=7, learning_rate=0.05, n_jobs=-1, random_state=42)
+model_v2.fit(X_train, y_train)
+
+preds_v2 = model_v2.predict(X_val)
+rmse_v2 = np.sqrt(mean_squared_error(y_val, preds_v2))
+
+print("XGBoost V2 Val RMSE (normalized):", rmse_v2)
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+XGBoost V2 Val RMSE (normalized): 0.08788452057591366
+[Data Scientist] Step #9 | 2.87s | thinking=high | in=7,850 out=419 | remaining=141,520
+
+──────────────────── [Data Scientist] Step #9 ────────────────────
+CONTEXT:
+[Tool output]
+XGBoost V2 Val RMSE (normalized): 0.08788452057591366
+
+[Data Scientist]:
+[calling python_repl]
+```python
+from sklearn.ensemble import ExtraTreesRegressor
+
+et_model = ExtraTreesRegressor(n_estimators=100, max_depth=15, n_jobs=-1, random_state=42)
+et_model.fit(X_train, y_train)
+
+et_preds = et_model.predict(X_val)
+et_rmse = np.sqrt(mean_squared_error(y_val, et_preds))
+
+print("ExtraTrees Val RMSE (normalized):", et_rmse)
+
+```
+  -> tool call: python_repl
+  -> python_repl: ERROR
+[Tool output]:
+[ERROR]
+Traceback (most recent call last):
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\src\tools\code_executor.py", line 80, in python_repl
+    exec(code, _REPL_NAMESPACE)  # noqa: S102
+  File "<string>", line 4, in <module>
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\base.py", line 1365, in wrapper
+    return fit_method(estimator, *args, **kwargs)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\ensemble\_forest.py", line 486, in fit
+    trees = Parallel(
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\utils\parallel.py", line 82, in __call__
+    return super().__call__(iterable_with_config_and_warning_filters)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\parallel.py", line 1977, in __call__
+    n_jobs = self._initialize_backend()
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\parallel.py", line 1379, in _initialize_backend
+    n_jobs = self._backend.configure(
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\_parallel_backends.py", line 492, in configure
+    n_jobs = self.effective_n_jobs(n_jobs)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\_parallel_backends.py", line 320, in effective_n_jobs
+    n_jobs = max(cpu_count() + 1 + n_jobs, 1)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 114, in cpu_count
+    cpu_count_user = _cpu_count_user(os_cpu_count)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 217, in _cpu_count_user
+    cpu_count_affinity = _cpu_count_affinity(os_cpu_count)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 192, in _cpu_count_affinity
+    p = psutil.Process()
+AttributeError: module 'psutil' has no attribute 'Process'
+
+[Data Scientist] Step #10 | 3.00s | thinking=high | in=9,177 out=235 | remaining=132,108
+
+──────────────────── [Data Scientist] Step #10 ────────────────────
+CONTEXT:
+[Tool output]
+[ERROR]
+Traceback (most recent call last):
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\src\tools\code_executor.py", line 80, in python_repl
+    exec(code, _REPL_NAMESPACE)  # noqa: S102
+  File "<string>", line 4, in <module>
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\base.py", line 1365, in wrapper
+    return fit_method(estimator, *args, **kwargs)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\ensemble\_forest.py", line 486, in fit
+    trees = Parallel(
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\sklearn\utils\parallel.py", line 82, in __call__
+    return super().__call__(iterable_with_config_and_warning_filters)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\parallel.py", line 1977, in __call__
+    n_jobs = self._initialize_backend()
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\parallel.py", line 1379, in _initialize_backend
+    n_jobs = self._backend.configure(
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\_parallel_backends.py", line 492, in configure
+    n_jobs = self.effective_n_jobs(n_jobs)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\_parallel_backends.py", line 320, in effective_n_jobs
+    n_jobs = max(cpu_count() + 1 + n_jobs, 1)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 114, in cpu_count
+    cpu_count_user = _cpu_count_user(os_cpu_count)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 217, in _cpu_count_user
+    cpu_count_affinity = _cpu_count_affinity(os_cpu_count)
+  File "C:\Users\merta\Desktop\MADS_Frontiers_2026\agentic-time-series-modelling\.venv\lib\site-packages\joblib\externals\loky\backend\context.py", line 192, in _cpu_count_affinity
+    p = psutil.Process()
+AttributeError: module 'psutil' has no attribute 'Process'
+
+
+[Data Scientist]:
+[calling python_repl]
+```python
+from sklearn.linear_model import Ridge
+
+ridge = Ridge()
+ridge.fit(X_train, y_train)
+
+ridge_preds = ridge.predict(X_val)
+ridge_rmse = np.sqrt(mean_squared_error(y_val, ridge_preds))
+
+print("Ridge Val RMSE (normalized):", ridge_rmse)
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+Ridge Val RMSE (normalized): 0.08553270093099356
+[Data Scientist] Step #11 | 12.25s | thinking=high | in=7,986 out=2,342 | remaining=121,780
+
+──────────────────── [Data Scientist] Step #11 ────────────────────
+CONTEXT:
+[Last tool output]
+Ridge Val RMSE (normalized): 0.08553270093099356
+
+[WARNING] You have 2 turns remaining. Execute your LAST code block now (e.g., fit model and generate predictions). The NEXT turn must be JSON output only -- no more code.
+
+[Data Scientist]:
+[calling python_repl]
+```python
+from sklearn.linear_model import Ridge
+import xgboost as xgb
+from sklearn.metrics import mean_squared_error
+import numpy as np
+
+# Train Ridge
+ridge_final = Ridge(alpha=0.5)
+ridge_final.fit(X_train, y_train)
+ridge_val_preds = ridge_final.predict(X_val)
+
+# Train XGBoost
+xgb_final = xgb.XGBRegressor(n_estimators=300, max_depth=6, learning_rate=0.05, n_jobs=-1, random_state=42)
+xgb_final.fit(X_train, y_train)
+xgb_val_preds = xgb_final.predict(X_val)
+
+# Ensemble (Weighted)
+# Ridge was slightly better in initial tests, giving it more weight
+val_preds = 0.6 * ridge_val_preds + 0.4 * xgb_val_preds
+final_rmse = np.sqrt(mean_squared_error(y_val, val_preds))
+
+print("Final Ensemble Val RMSE:", final_rmse)
+print("n_predictions:", len(val_preds))
+
+# Store predictions for the next turn
+FINAL_PREDS = val_preds
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+Final Ensemble Val RMSE: 0.08460971948519291
+n_predictions: 4257
+[Data Scientist] Step #12 | 1.64s | thinking=high | in=8,420 out=136 | remaining=113,224
+
+──────────────────── [Data Scientist] Step #12 ────────────────────
+CONTEXT:
+[Last tool output]
+Final Ensemble Val RMSE: 0.08460971948519291
+n_predictions: 4257
+
+[FINAL TURN] Output your predictions in JSON format NOW. No more code execution. Even partial predictions are acceptable. Use the required JSON schema: {"status": "complete", "model_description": "...", "predictions": [...], "n_predictions": N}
+
+[Data Scientist]:
+[calling python_repl]
+```python
+import json
+
+# val_preds was stored in FINAL_PREDS in the previous turn
+result = {
+    "status": "complete",
+    "model_description": "Ensemble of Ridge (alpha=0.5) and XGBoost (300 estimators, depth 6) with 100-hour sliding window",
+    "predictions": FINAL_PREDS.tolist(),
+    "n_predictions": len(FINAL_PREDS)
+}
+print("```json")
+print(json.dumps(result))
+print("```")
+
+```
+  -> tool call: python_repl
+  -> python_repl: executed
+[Tool output]:
+```json
+{"status": "complete", "model_description": "Ensemble of Ridge (alpha=0.5) and XGBoost (300 estimators, depth 6) with 100-hour sliding window", "predictions": [0.13504895620330282, 0.1329141625047403, 0.12346139869847575, 0.12331340423370377, 0.11678071219947736, 0.11629817364178618, 0.12135278159413589, 0.11216445276025613, 0.10472673842937824, 0.0792230976898584, 0.07883086861510925, 0.06384617434045887, 0.05549547359452826, 0.08137587151925482, 0.10365347091309138, 0.10481739717036583, 0.11609567498772262, 0.12644233256236542, 0.13225782371115186, 0.13931065409618773, 0.1435398908368976, 0.1550141917721582, 0.1597583588140885, 0.16741079323098304, 0.1693706259768113, 0.1657957562111273, 0.16412380706716634, 0.15035124526611018, 0.14980370982418822, 0.14745960702249983, 0.14470399352184907, 0.1449408537598001, 0.14070466522326555, 0.1428256426017552, 0.1399978021380176, 0.14027892960625082, 0.1399475741597753, 0.12595052993713057, 0.12752732845407955, 0.13157494065138808, 0.14872169086512008, 0.15684269333302045, 0.1716421228855591, 0.1651701831378703, 0.16498077813835949, 0.16837196310702346, 0.1586021411463225, 0.16089254859096347, 0.15609518152307722, 0.15891156246177995, 0.14197582146100074, 0.13114947489943257, 0.13235000359446059, 0.13065184168313695, 0.12129835936561287, 0.11616124962911609, 0.09251716101726931, 0.07529387692395678, 0.07588897069990241, 0.061447773712102305, 0.07196583916110495, 0.06510138488448822, 0.05998765630265189, 0.07077906320284444, 0.07473073049834986, 0.06786466767346769, 0.055587831832719606, 0.045953772127721886, 0.06082023664252639, 0.06140682448299283, 0.0625148897445803, 0.06684512864600398, 0.07394146325022474, 0.07041238045146672, 0.0715044865567899, 0.07262113299654671, 0.07983988957984092, 0.08371452926453686, 0.08619406814928776, 0.08137261703102572, 0.09590710103378246, 0.07455150630365998, 0.07019133496682521, 0.06842184879058708, 0.06586801635360906, 0.06495142377090801, 0.06079032677961444, 0.062322873796382454, 0.06705738886028427, 0.07358603851450457, 0.07634343124983162, 0.080900035740091, 0.1311673144475623, 0.14366770199021445, 0.13362769385351167, 0.11625526631669243, 0.09047420753912952, 0.08195205269763577, 0.08001572830764299, 0.07749721136913418, 0.0750092719840566, 0.07160783677328383, 0.06732557149498054, 0.0689277279637455, 0.06198209641626415, 0.0599562449669731, 0.05225747665572449, 0.050486784976481416, 0.04616210524908762, 0.04540841084551488, 0.10173123393261782, 0.10806952402718781, 0.11197013599924177, 0.1219106058609129, 0.12149783525117071, 0.12360123091689662, 0.11895936910415858, 0.12917376552805573, 0.13448014103571287, 0.14018594594793804, 0.13487269405063557, 0.142037824379376, 0.1366730207775606, 0.14288711846881677, 0.12557605396559116, 0.12298034968983115, 0.12780596125377566, 0.10480842086360526, 0.10816655283180332, 0.10629048179150954, 0.09587472405796904, 0.09184981862177874, 0.08757153353930418, 0.08963914434108738, 0.10091951251109377, 0.11686583560516062, 0.11045122148311504, 0.1282147232983749, 0.12638462538790665, 0.1342795189439288, 0.13594187534773394, 0.13653289022734483, 0.14344500668096158, 0.14569016379936772, 0.14848295097990138, 0.1365748477631395, 0.1364307643506451, 0.12485395672012557, 0.10393739936414911, 0.10559381564127891, 0.13015623089935718, 0.11327278566369019, 0.1154371144400906, 0.10549734260996665, 0.1231093773971912, 0.10647939268197752, 0.10264967138456045, 0.1000434131943717, 0.11446329135916986, 0.11292293002670058, 0.12811289908743229, 0.14251047533375943, 0.12033818393194765, 0.12885151987429444, 0.13319693495657609, 0.09918855053331008, 0.1085683449911359, 0.10650117038709508, 0.1075804864620393, 0.09756225649808623, 0.08331370683780692, 0.071583552738718, 0.07229307341771697, 0.0904560074630207, 0.10226674955175186, 0.08611960350225974, 0.0750539477304509, 0.07841803597333791, 0.07188049228121543, 0.06800231918302028, 0.06677106256222498, 0.06654816337462674, 0.08831880201600532, 0.12637059791823815, 0.13132906936767036, 0.15027249016751226, 0.1657922322798146, 0.155254686498476, 0.1490720628741009, 0.164119840984067, 0.16791677219194845, 0.1693835560987711, 0.16281400472385912, 0.13903794284255908, 0.1321865463056252, 0.12400490136547535, 0.11073348558717204, 0.09274950033274965, 0.09196671621445751, 0.10856249549144886, 0.0973137098833662, 0.1047324892889761, 0.10638141518123777, 0.10799253397904289, 0.09832586853277092, 0.10224978091168516, 0.10277936832843834, 0.10606758463083436, 0.104342186232819, 0.13233690686982336, 0.1337459208508075, 0.16489388628995333, 0.1597913434226513, 0.155073386859091, 0.12569167258892555, 0.11936706110653153, 0.11389369942627253, 0.10101838967726048, 0.10934104656217215, 0.12339588527589868, 0.13271800224154578, 0.12487842934424692, 0.12251177476504989, 0.1254388512558852, 0.10917199027648962, 0.1049118271154935, 0.11580121115800524, 0.10308267216810904, 0.11025395908113238, 0.11539691050418095, 0.1166721367268679, 0.13281620719043363, 0.14066016156354766, 0.15247396473592914, 0.16359848127072998, 0.16115352560007284, 0.16700743920133743, 0.17717388709808585, 0.17379186556401882, 0.17258805400149166, 0.17055552899261295, 0.14672848710278363, 0.12946411054513673, 0.1354771882882621, 0.13016681392712168, 0.12016306320191703, 0.12041800220698726, 0.11883624641162031, 0.10746616287800845, 0.1154721926101841, 0.12585929001962387, 0.13341745273526032, 0.1324433900236139, 0.1301021794729758, 0.13921124636675614, 0.1764161162576881, 0.20453376043314558, 0.21610826494316435, 0.22961326340119637, 0.2386141851918209, 0.25424359610703584, 0.2579724355917258, 0.27838661481414384, 0.27384562390852185, 0.27740323450777105, 0.2687361861934715, 0.2588454280807181, 0.24824256519856683, 0.2217477357292434, 0.21441232366500143, 0.21493168472253446, 0.2241684185856263, 0.22039488380029218, 0.18696985531591243, 0.16134964488431802, 0.15261216658735233, 0.16185474156094265, 0.18675195115450993, 0.20073289149520762, 0.2129713268878135, 0.2195099646455336, 0.23940391663163804, 0.23271386790410528, 0.2237185562231415, 0.24620112526362767, 0.23466418351074425, 0.2288135489257969, 0.2291316562200366, 0.21379176529673166, 0.18994948307883586, 0.18614889078100672, 0.16283304983783936, 0.16132806871712174, 0.1571113686777583, 0.1433701373823733, 0.13978255658395605, 0.13451661639473703, 0.14129267448877925, 0.14637630535292095, 0.1482475308856096, 0.07728616750087, 0.07138327003421234, 0.06585986377083497, 0.13666722111713597, 0.15651709159781796, 0.18716143342532332, 0.20700263423732745, 0.21461300897321609, 0.198158245260424, 0.12157153576196474, 0.11682726548093005, 0.1099444980266378, 0.110601309854772, 0.09611991883151963, 0.11022255542368285, 0.09505631939931704, 0.08814792114271902, 0.11170071468509482, 0.10845459007983638, 0.09615784985933301, 0.08911764218307361, 0.11975116746451198, 0.12123862408346148, 0.13732664153299817, 0.1266168834605056, 0.1376899254422066, 0.14175002270300957, 0.1506943209405846, 0.16180941499871654, 0.16676457352138696, 0.18434957942624242, 0.19801236141039963, 0.20162783273961604, 0.2124351829406586, 0.21541928197078275, 0.19843485124730267, 0.19874024238523413, 0.19603114990512902, 0.192485650741626, 0.17998701800237882, 0.157952783197778, 0.15526200552792718, 0.14627524178252865, 0.1431605706213909, 0.12836024349475678, 0.13308971264873304, 0.14403665052760203, 0.13929994580099647, 0.14047562335832503, 0.11720195858078264, 0.10141168938916385, 0.10291104274154658, 0.03529813363175599, 0.05926587701814504, 0.056222012918349884, 0.07148095553782847, 0.08640689244351754, 0.10495811750134365, 0.08911877296635905, 0.07300019312853248, 0.062078319803631876, 0.06143959543399475, 0.0496606041055727, 0.046975919326295676, 0.05084593249941217, 0.04284937404171142, 0.045508108914093605, 0.033529843430498626, 0.026493763844028316, 0.025966343066618443, 0.02642390120798976, 0.032260992100669586, 0.04252961872991192, 0.04699196002999802, 0.058947427986132034, 0.06561240518441684, 0.07355457506837532, 0.07875530007026396, 0.06771290366156807, 0.0714475591930962, 0.06521646587403918, 0.07241620851753897, 0.07471689798213543, 0.06586924684826517, 0.06009614299000074, 0.05493814830492991, 0.053447861235906904, 0.05644041451562789, 0.054599505482723076, 0.08692501825231608, 0.08011948178595424, 0.08370260410903346, 0.07885430155577328, 0.09831574999924689, 0.09322662359821789, 0.11061795382135622, 0.11740613230681356, 0.1319597043161873, 0.14536093610268064, 0.13800547444200817, 0.13917959617640357, 0.16413286982220526, 0.1489628439376679, 0.1474943701543266, 0.1414133052150065, 0.13103985470216134, 0.13219436541032673, 0.12976775585079725, 0.1200059316109573, 0.11811880607937537, 0.09363142393778115, 0.10044030753375624, 0.10079917222932318, 0.1015155485557876, 0.10558661733382321, 0.09913618863731569, 0.08888892980384648, 0.08061892183282979, 0.0792019356003748, 0.07597498672142398, 0.08296473900352905, 0.08671186555949323, 0.08028233546669666, 0.09283358939679368, 0.11096605497619806, 0.11722714482087003, 0.12189610587636662, 0.12151608441551044, 0.13345855324382655, 0.15958328792039062, 0.183588872229384, 0.19426964706108282, 0.21407871788949892, 0.19202134893971903, 0.19670146454162454, 0.18949836201363793, 0.17734104092076636, 0.16465222305822153, 0.15519253327972407, 0.15184113102570296, 0.14964556346753669, 0.13872588602552638, 0.13480822196829456, 0.1399333617149861, 0.1368021484822002, 0.1445999447958904, 0.15137739104460157, 0.17455354225365288, 0.16763915439586116, 0.17912366103537744, 0.17267841186220179, 0.1707016082724665, 0.17158842223420515, 0.17370646689729052, 0.175120485064565, 0.18410656617331242, 0.1803372859467566, 0.16353028753313442, 0.15633511839430633, 0.13846391021532528, 0.13944854525382386, 0.14829367522718184, 0.1398638968520926, 0.12864316388434374, 0.12742846493991775, 0.12165735738249879, 0.10827138011749579, 0.09177718533690046, 0.09339033659887774, 0.0841014397441627, 0.08853844080398932, 0.06435458544538306, 0.09331730466343419, 0.06998181206780399, 0.09107714156636643, 0.08339452003482264, 0.10120854726395993, 0.09984636532470248, 0.08885771424139542, 0.08772398627457681, 0.09415961305398048, 0.09026793805226141, 0.0877179493973555, 0.08068228746874709, 0.06177813379416483, 0.059789482476055575, 0.05179142082422586, 0.07389545502430908, 0.06303414114082842, 0.05664822692592197, 0.05022625238777034, 0.042629343771944536, 0.04493639168577597, 0.044519488758823965, 0.06485027334392406, 0.07641587226518018, 0.08061154493043074, 0.07621518217296158, 0.11143811755233951, 0.13275140971758276, 0.1311706489568552, 0.12561090005788064, 0.10232860259853811, 0.11611312359983902, 0.12414129914894857, 0.11728396125656575, 0.11410813145175457, 0.10793650095075766, 0.0997709753712295, 0.1016934798057003, 0.10677757804146303, 0.0973941468218358, 0.10356219555123425, 0.09713790780590914, 0.09788002364991745, 0.10926074960642136, 0.1142718271012585, 0.11799874014690005, 0.11539193723869196, 0.11023571379048175, 0.1337452558886933, 0.14066010590018696, 0.15168929751652127, 0.14756244718022404, 0.14415650654380402, 0.14318147827063693, 0.14210762164266832, 0.13511589327571616, 0.12568314681657355, 0.11776486970752206, 0.11810197663122138, 0.09458079790107601, 0.09120470268142908, 0.08803900385950329, 0.08276873241025941, 0.07637966378926817, 0.06555052605802614, 0.06443454955687192, 0.06662577872256838, 0.06718891226919604, 0.06801150278384221, 0.06546750237814355, 0.09449191710973773, 0.04675529170043632, 0.03550589521412965, 0.04250128492756941, 0.048944624257935776, 0.061073686239146094, 0.0792326720610356, 0.08079453177877857, 0.09558734118992829, 0.09530240026468537, 0.09742598886904334, 0.0971465163043505, 0.10609293161083679, 0.10110145482441305, 0.0978502880227298, 0.11286527172596385, 0.13303019532002466, 0.11850173393559725, 0.12005497122516214, 0.16074289613009596, 0.1666549315166111, 0.1578349784942946, 0.16654229031820092, 0.1652552981193805, 0.16011873924307957, 0.16398545754909044, 0.15536058424324112, 0.16537369835337262, 0.17203213312980556, 0.15697774198714962, 0.1495134873778453, 0.13155716662797376, 0.1127067314136293, 0.11193373351731613, 0.10914889608903551, 0.12029043398300872, 0.1061114901581367, 0.1108527620614981, 0.1013543269766371, 0.10531563185484878, 0.10382987654571153, 0.09619426556848505, 0.09671400345078679, 0.08529281895742555, 0.08430582735121434, 0.08904326203700624, 0.08867892208923597, 0.09766509550186583, 0.11285965114084923, 0.11407409400059383, 0.1220297665075764, 0.12545233126260588, 0.11550372564391903, 0.11261250289151986, 0.12730934178998765, 0.13186203750531103, 0.13277706211306434, 0.12740519888814122, 0.10461542296924521, 0.081547305028809, 0.04882583597940867, 0.0321311124539778, 0.026994978691571768, 0.03900900878882519, 0.05990853139781617, 0.055794738684842984, 0.04857586012064076, 0.04454114122298718, 0.0675753911608614, 0.06974883033449579, 0.07886886103613364, 0.07919773083244272, 0.09262729962797453, 0.12605702329690716, 0.14250719717109245, 0.1550930202839995, 0.15582197044292928, 0.1587204929833174, 0.17256166780903645, 0.1518944321781511, 0.22795377040132578, 0.19785389313824248, 0.17572990397843896, 0.1597610215554707, 0.14002508967898414, 0.12183901891496303, 0.1173383370898858, 0.11718073285211557, 0.11657497270018505, 0.0917517471076856, 0.08145502760690282, 0.08811016831831227, 0.0705453108849381, 0.0928221532282976, 0.09546109434989428, 0.09166630799693855, 0.08293653951638101, 0.08779220393056521, 0.1105357181065514, 0.11872163313279754, 0.12728612882930118, 0.12265374565559303, 0.1297067271265683, 0.10775397918429586, 0.11589219269954715, 0.1079436224250913, 0.10879414715516267, 0.1107298299597474, 0.11134577296966856, 0.09627362274185254, 0.09652222289899483, 0.10777958243723827, 0.10124738315281612, 0.10044098223421859, 0.0941512109582421, 0.09347958099223413, 0.08170010845282641, 0.0786979515086984, 0.07328051555237718, 0.08229095959503846, 0.08358516899550308, 0.08200066204792884, 0.09171989413686346, 0.09343890644560428, 0.09500257942415873, 0.10641129466871063, 0.11173376243060484, 0.11217390501643526, 0.11472186528165862, 0.11100921944513481, 0.11139106331057905, 0.0962847485060699, 0.09926180605823617, 0.08530626923055673, 0.08455810438495681, 0.07969259735016279, 0.06902968291886008, 0.04499255534177486, 0.01581761453814763, 0.01664581473830446, 0.015557268732053741, 0.02382841591568046, 0.011408565986230612, 0.018712432784966995, 0.008888842600445375, 0.01615108296067882, 0.020099411734689564, 0.027140041493553174, 0.0346555214058501, 0.03962738157053472, 0.03497357314999108, 0.03227644300169873, 0.039238167513885036, 0.04761896034331245, 0.06711542364174143, 0.07495601001591717, 0.058014280985031856, 0.04361249728248258, 0.04562984000639514, 0.03924224489957741, 0.03708239188655678, 0.03447158722457784, 0.030032405545578813, 0.03396713069893685, 0.03215400695107819, 0.0289855213486192, 0.02195204973073741, 0.026786054630091947, 0.02875787200085732, 0.035795552644896034, 0.03342195917862792, 0.03842866168446197, 0.06098286535252076, 0.055848054936408355, 0.06647569165490044, 0.07352368466883494, 0.07753286331586975, 0.06799921321386684, 0.06577588013602491, 0.06786091665379786, 0.06434458430622558, 0.06766439203923824, 0.06542745628374635, 0.07114768793299062, 0.07653909805641482, 0.07286168437864077, 0.06208233647807109, 0.05897639610076839, 0.047724549560375355, 0.053639987475449354, 0.04947016841355407, 0.0648980230098044, 0.08040994023083005, 0.07711079393054748, 0.09860150442516362, 0.1134334749844298, 0.11834857596126983, 0.12654243750819366, 0.1266372915318047, 0.12194758645757275, 0.13635573219671948, 0.13803978381700693, 0.1296519761584718, 0.11453899735970763, 0.11737479450223226, 0.13072840637317967, 0.13606469628178236, 0.13086769801606213, 0.1319928090480596, 0.12986308711479516, 0.1322515709831781, 0.11994269288517707, 0.13946514414431482, 0.11802116536292638, 0.11361265413966706, 0.1073700583180014, 0.11197506581731403, 0.12482146244343595, 0.12896078866591537, 0.13965955641968247, 0.14076214697171868, 0.13683796915608842, 0.12908011082964713, 0.13501712916872402, 0.143672696646928, 0.15582420589238452, 0.14329274065451938, 0.12246508104426243, 0.12941728816173892, 0.12052261773675106, 0.11556633671074402, 0.10929219303933785, 0.12969951579412892, 0.12633463232389097, 0.12070414161822253, 0.11944970493232544, 0.11844490717660612, 0.10403079052784034, 0.10969366902203569, 0.10640943192042301, 0.11482853592948486, 0.1260193918405384, 0.12076634089913363, 0.1269019556817233, 0.13980896285418792, 0.13291234711572794, 0.1535881267222702, 0.1582457190824996, 0.16347742933360043, 0.17759101293176743, 0.15908677180855824, 0.14117032994652529, 0.1381522356620828, 0.13381879161564803, 0.13512865098050106, 0.1408310558308829, 0.1364693757245522, 0.13187985356649762, 0.13466641338677834, 0.1229406627284433, 0.11784355225189866, 0.10813451300627605, 0.10306838319818956, 0.10700921912891259, 0.11900199985024817, 0.11641143512413898, 0.11846651104917821, 0.12806990144348873, 0.12836171551517628, 0.1286158684741795, 0.130127692978509, 0.1346068286560279, 0.13314776406500584, 0.12614560757332532, 0.11984636197326909, 0.1297311618448972, 0.12457387115640746, 0.11536769889695331, 0.09736679656484964, 0.09502250216743122, 0.09378946631052676, 0.08141338378200882, 0.07319814502197389, 0.054331006137594354, 0.04170128832689545, 0.03867362497559185, 0.036147751269706596, 0.02775706527041108, 0.028890522303667385, 0.03219898724925931, 0.03709765737446212, 0.03782623253284918, 0.04463451046769833, 0.04685918823949026, 0.04518468142238663, 0.04421928262807241, 0.05253687475540611, 0.052415698332414884, 0.052976899778431445, 0.05863388209248687, 0.07126875092694399, 0.08476170684718318, 0.10546523387475505, 0.12236708395872167, 0.13234428003661947, 0.1317839341482498, 0.1258437362985828, 0.11297701684401197, 0.10981848568163974, 0.12975731046055305, 0.146101101220518, 0.14707933588045446, 0.15500389458527408, 0.1573325215817688, 0.16578192571262618, 0.15724656465806397, 0.15187354037928869, 0.12517608612674352, 0.07388776706115516, 0.06941979362515817, 0.0657182235649989, 0.061016506802055434, 0.05886774862605823, 0.05465435342337187, 0.04568520727253633, 0.04595971317495536, 0.03702173442965687, 0.02730988248891387, 0.019345028676540248, 0.032024765601538906, 0.02783294492343296, 0.020662555511441368, 0.031645703108948736, 0.03359917393610708, 0.03106494393890937, 0.028010241049071686, 0.042651788470689046, 0.06014999472423062, 0.07339678792967715, 0.08077309340340452, 0.1072713498052679, 0.11718895418818077, 0.11946132260937775, 0.12497370863128787, 0.12848744665622958, 0.1296775175394431, 0.12949729652531308, 0.12940760589539338, 0.11831935556886705, 0.11645958571554459, 0.12399961254817185, 0.11793200432428079, 0.11905666093709055, 0.11388755712744612, 0.14034083379145545, 0.15029241011204086, 0.14389625147141266, 0.14499162808504346, 0.15623919447685272, 0.1495558833711612, 0.14693015516302543, 0.1873061669436118, 0.20987476101873367, 0.2358809151478454, 0.2500209070458589, 0.19956244463743766, 0.1973559513771221, 0.19524261092210873, 0.2021066958275409, 0.17197139097037056, 0.17182076896992982, 0.14739891271940597, 0.14678290816166634, 0.1425109014689585, 0.14106815243446114, 0.11038725037893185, 0.11234373006973812, 0.10567584552624265, 0.09209984796320203, 0.08529511427437614, 0.10398026780326292, 0.11739016532136552, 0.12937757400931146, 0.12916918129299887, 0.13016074310611161, 0.13461029938638516, 0.16072371180738737, 0.17055509916685752, 0.16007429899011372, 0.18151502052268131, 0.185719180266882, 0.21779932897695028, 0.2016065475033872, 0.1933618205802931, 0.18064329290889336, 0.1623357481436026, 0.15873523821849161, 0.16939474515100936, 0.1629549112549761, 0.1622369602175635, 0.16162216221451303, 0.1643157833109119, 0.1633341146566718, 0.15578458376091586, 0.1535029189116866, 0.15000011010475617, 0.1497708892549907, 0.1523203855980238, 0.14989922300500835, 0.16704800403197678, 0.18800162675626464, 0.1922411589370423, 0.19306534660572755, 0.18549150026782601, 0.1822449686106239, 0.18325405920842386, 0.19341806965790148, 0.1847801890584126, 0.18733180173179265, 0.18169102761103972, 0.1618945922298023, 0.15504486371407972, 0.1429627503485869, 0.13814324460695965, 0.1278901105591579, 0.1435652300267155, 0.13547305382427688, 0.12412660496967773, 0.14843167730208362, 0.15047364237405397, 0.14393481107289785, 0.15014791805967967, 0.15618115433556815, 0.16679664139244016, 0.19298520543332082, 0.19403752982398315, 0.2293548958490792, 0.22706860956004768, 0.22964470387907324, 0.24998433857890887, 0.2761268835466709, 0.233312897896906, 0.26364970415023725, 0.2394083575431679, 0.22957480468960628, 0.21819145978897198, 0.18831086120613738, 0.19488928304743558, 0.18187739323855717, 0.17304747776589036, 0.17052434973144565, 0.181584899673198, 0.19609758329026078, 0.21774926088815078, 0.23666859835871704, 0.2684445257163652, 0.25186823920020013, 0.2546579829958882, 0.2647418793063958, 0.26156128445554566, 0.2738313718502108, 0.2902922101429614, 0.28198844374483356, 0.2682621176736645, 0.259316992154936, 0.2502119867651642, 0.24445933192926012, 0.23838276724208074, 0.21638180433913978, 0.19086439606888844, 0.17986426867294175, 0.2088490462484977, 0.18981607866938416, 0.17048600931827573, 0.1565587362353928, 0.1344247589965658, 0.13712014386549162, 0.12920913811142282, 0.14014455653301489, 0.1573192398845878, 0.16390689884007648, 0.16541968642679367, 0.18480668273892445, 0.19450816651019748, 0.187339195496607, 0.19199340302028364, 0.18773048327610437, 0.18398515036553872, 0.18249705715456221, 0.18114822718745066, 0.1663926421278613, 0.16242281969870107, 0.12308385763575913, 0.12012083889030462, 0.1324969707023495, 0.14123401452615666, 0.14224235968059282, 0.12945330906372549, 0.13523744970083257, 0.1487235466709943, 0.1504658976174363, 0.14712284051782906, 0.14187970354492463, 0.13822849091667902, 0.15262760287458876, 0.1554458389362129, 0.1636906248954774, 0.1778424656008189, 0.17589307848509012, 0.166532874999695, 0.16502325530293574, 0.1677826273158215, 0.1242764817974892, 0.11803419858301527, 0.13624867709248717, 0.15033370918177424, 0.15554921816462103, 0.13787662575700504, 0.13348589730560242, 0.14077965378946677, 0.14451567308138596, 0.14069525724701737, 0.1457115358298887, 0.1445109660309728, 0.14395593980578608, 0.14581486105601857, 0.14701990361724232, 0.1401505991269398, 0.1398584043836238, 0.1589172736060182, 0.17078772114062385, 0.17810889649039396, 0.15862015420252396, 0.16595100427774978, 0.17233393260384933, 0.1544070034706745, 0.14780548469200327, 0.1547116334865837, 0.15576722913940078, 0.15488059098198942, 0.15461163051650273, 0.15667195384875543, 0.1650226004330074, 0.1612673591754777, 0.15560197488976457, 0.14333808438479081, 0.13049680920254259, 0.11446028053934204, 0.09386021221595357, 0.11066586896099542, 0.09496056521669355, 0.09536583655408468, 0.09339441490577147, 0.0942427389571911, 0.12737548393125014, 0.14256752404096432, 0.17332426885125574, 0.1890919929394581, 0.19173522703239831, 0.20770548076756554, 0.19460766253647643, 0.1843531022048741, 0.17434661670996282, 0.1825653347054738, 0.18632976562224085, 0.17819741678430182, 0.18744164525392104, 0.17970745128995858, 0.17601491778055584, 0.17526403872914903, 0.1673766557134433, 0.17416615182809914, 0.17072351374952244, 0.1645454068600675, 0.17046304542597107, 0.17148876335999444, 0.1870629693148993, 0.21221032931662687, 0.2256896377368823, 0.22726433488225606, 0.2346518393678435, 0.25705306467067, 0.24465631222070802, 0.23190011781264772, 0.22646992580187605, 0.2195163622469216, 0.22005751219735595, 0.22370577748635317, 0.20396761163624028, 0.19018765098732704, 0.20549582351510984, 0.19583478402712917, 0.1873886767421642, 0.1610663669382778, 0.14821570532699646, 0.14637508078624306, 0.15159721142612714, 0.14909174908931888, 0.1425284191741266, 0.1532640635556271, 0.16016337341775766, 0.15944005260900684, 0.1609347512652116, 0.1700219119615001, 0.16854575634569233, 0.1732025465506163, 0.17497242262422844, 0.18906562933838347, 0.19744791629089117, 0.19272721197463955, 0.18737223124733945, 0.19426660439888657, 0.18528169478302425, 0.17604324945175154, 0.18449744392394055, 0.19213910799312617, 0.18575018556951506, 0.17598812986609333, 0.174265645609877, 0.1929482898821795, 0.20394195309990795, 0.19374832365002992, 0.20385254224071303, 0.20995393983772337, 0.22380304277588153, 0.22688467073182175, 0.2271193102301287, 0.23793918451888862, 0.24125424100333706, 0.21157109927215992, 0.20501619051238956, 0.2189646755259524, 0.22459491951048027, 0.22374958210700444, 0.212154064000186, 0.20209536769462327, 0.19495193300782093, 0.19364288375478256, 0.19039988169523148, 0.19029235847302303, 0.1847075187810412, 0.18347436224138558, 0.17914214872670647, 0.17261005581835098, 0.16615076647560945, 0.15859508454986568, 0.18044314950871126, 0.17806890258877173, 0.179818347256068, 0.17442197452525038, 0.1674369240382037, 0.1763200464969941, 0.184366308475133, 0.1861542903244299, 0.18836120841180792, 0.17448991699195304, 0.18166032659162146, 0.1894851617828749, 0.1759290036539525, 0.179321216365892, 0.17778613429240986, 0.1685453820039715, 0.15746454175115587, 0.16720665927445694, 0.16554561127140766, 0.1663004680849569, 0.1678037008130679, 0.17180369454093125, 0.17264297472355322, 0.17008692491883387, 0.21930690221886906, 0.2113116242542675, 0.24200854858844065, 0.24591035751790088, 0.24721896914452723, 0.24312614465453974, 0.2379591381243965, 0.2501913024965353, 0.23212106331345886, 0.24438342978727476, 0.2542030449403133, 0.2516778644440414, 0.2500692758711069, 0.24954944025721876, 0.24532505954222492, 0.2453074915928411, 0.23308816716381833, 0.20962973342411637, 0.19725146131313, 0.2127274946599769, 0.22909603354269323, 0.24008813250703123, 0.24165505449601285, 0.2324843980280027, 0.2385050326527839, 0.24324771884346658, 0.25110410570352126, 0.2600170394839978, 0.27031313851964417, 0.26776145573402854, 0.2763512784754397, 0.2900232223411525, 0.30323518213665435, 0.3081306053390017, 0.2972279831174027, 0.2892546772904536, 0.2797801696053632, 0.2676297107162221, 0.26488331655077496, 0.27234830266283644, 0.2731568983078282, 0.2684012141362618, 0.25295621883120956, 0.2554389372215312, 0.2750999087866257, 0.2699415960405449, 0.2670778095445815, 0.25553845184392093, 0.2368227485895503, 0.24346036458787323, 0.21448793199655042, 0.16811420883364556, 0.1494968487737259, 0.14822048771309143, 0.12451559124845032, 0.12823015457957102, 0.09461771991439033, 0.08298301176183376, 0.06811207588463958, 0.06685454817289072, 0.06549650007754493, 0.060111050995479746, 0.05529943848478096, 0.052301369390838875, 0.05713806258396632, 0.05691877486789011, 0.05209159882722643, 0.05247988046112481, 0.05594390166901497, 0.058228985641269694, 0.0667245173752962, 0.09234084373443445, 0.10381674208779215, 0.09139633600465413, 0.08406153430902893, 0.10433861456393159, 0.1116940353096438, 0.12002697307913048, 0.15539091746414554, 0.16341180467442012, 0.15590947621720885, 0.13934064654177536, 0.13433255962422166, 0.1760343271881431, 0.1662264142341348, 0.16007505791669074, 0.15200580100965053, 0.14495216893985674, 0.14145147062359556, 0.14382438707304396, 0.14703547007868603, 0.15765173645519132, 0.1535684750501588, 0.15310421825587422, 0.1373005273318498, 0.14170635062671194, 0.13888758965768, 0.14594137567107696, 0.14118961321166462, 0.14023655045537553, 0.13191817185482838, 0.15137785955561153, 0.1597316456213312, 0.15512785373620677, 0.14722464859125423, 0.1259869230574518, 0.13869430080512613, 0.12638087284179694, 0.12281333371447878, 0.11608806593005269, 0.10912794385983252, 0.1045625919887633, 0.09898029614670698, 0.09751252663685575, 0.08570059412788786, 0.06311400678621355, 0.05501593235028707, 0.05202913508991065, 0.053709239011653004, 0.05066944992985987, 0.07800036244901815, 0.06396264625661113, 0.06340616653737294, 0.09296095253007836, 0.11306191346186911, 0.12019790267644986, 0.12855232438843048, 0.14108045777557798, 0.14796462070411898, 0.15610214178673015, 0.16571375893722595, 0.15938777077061603, 0.1449406692078981, 0.15136444095391344, 0.14994714782975993, 0.1433389723642995, 0.13934973654551547, 0.14551543961940225, 0.1404110254102483, 0.1315094804611238, 0.1348723859998754, 0.13918450403854166, 0.13174668926525623, 0.1329113636420874, 0.13583420492086723, 0.13627798874786168, 0.14020459595601065, 0.15172278312344156, 0.146999412567166, 0.15308370492979861, 0.15209001695798477, 0.16534952342681059, 0.17482349833502686, 0.18683576700236926, 0.15191384303713318, 0.13657981680697506, 0.13358392246505824, 0.14192625472030385, 0.14857977950702553, 0.14931846305352492, 0.1525390520252497, 0.1585511234093187, 0.1486937660652489, 0.14766966656968372, 0.1393281739432089, 0.11415340057840151, 0.11595279386525471, 0.11936456278459193, 0.09690463028585444, 0.09407925216683569, 0.09165361505856717, 0.09165821137214457, 0.0929290962188753, 0.09493909124407755, 0.10567445445942175, 0.11135038372542125, 0.11614200915141823, 0.1191665894516256, 0.12513421316798973, 0.1243661823391039, 0.12410825528969872, 0.12417693554747351, 0.10042968493970719, 0.06897866398153371, 0.06030273538666084, 0.057144881156725155, 0.06149733793546327, 0.055157801256264696, 0.06176979547832498, 0.06391681784547856, 0.05697728621447733, 0.06105142357819278, 0.054914228673163284, 0.05792305034999539, 0.056778462597168455, 0.05472836881198359, 0.05703666241854486, 0.06044493390268801, 0.06655350466105092, 0.07647564041856977, 0.08282136794275793, 0.09034531765408621, 0.0963715490773287, 0.09082792820084884, 0.08908756860993969, 0.10267773318565446, 0.0980047572854109, 0.10874311890518522, 0.11196339937660964, 0.12521746231472278, 0.1008294664226908, 0.09161609881503557, 0.08467383738586706, 0.08518189110754318, 0.08466189237205379, 0.08042505836427069, 0.07888674303577836, 0.0849253128673963, 0.09564308395214803, 0.10834094249786921, 0.1169929722619075, 0.11449477729773658, 0.10065354875416573, 0.06408168683615088, 0.05826138288137167, 0.05264665256081033, 0.05619949134568903, 0.06967471694137436, 0.07720135142387524, 0.07281054087926747, 0.07335567201929388, 0.07596340227696496, 0.07661129913924694, 0.06781175149375628, 0.06705286932087814, 0.0604365079559738, 0.06618579865771808, 0.06067592668141488, 0.07436887875873008, 0.06794131036039645, 0.05428676357069675, 0.05052703206471948, 0.050876202415796254, 0.04997813619834551, 0.06959877143553525, 0.0840791713510673, 0.10189454542589585, 0.10577605604303189, 0.13486286005072506, 0.1333843433348117, 0.12871523862054685, 0.13082990287861374, 0.14561998267849888, 0.14400372123766753, 0.14335162367174187, 0.13788539182754084, 0.1323976466502625, 0.123896180779546, 0.12162079165767864, 0.10617276327310467, 0.07929019930353538, 0.06459685697447004, 0.06607545326192289, 0.0661795963629917, 0.07245678191678315, 0.09221264973591735, 0.08864352245262103, 0.11150512582667804, 0.11065463393584009, 0.11418967427021075, 0.12706287435163313, 0.14575255716553676, 0.14631705436046405, 0.14867181552070058, 0.17048052375489148, 0.1554842474154845, 0.14866403122540917, 0.1598809005113685, 0.14600475827613718, 0.143295477699307, 0.13858064539836024, 0.1348204897039686, 0.1305562463291856, 0.12422572177835685, 0.12342053845971303, 0.1271587526910367, 0.1219534205054247, 0.11538760346192703, 0.10537054777003586, 0.10040397202383548, 0.09484159175042793, 0.08598016799241603, 0.09861955265435446, 0.10306808234352938, 0.11854231185209418, 0.11046168929201544, 0.12207790241859295, 0.12123443079902223, 0.12795855508951257, 0.129320800801729, 0.12796120911407344, 0.1343042712582958, 0.14880606824350923, 0.12873685100456667, 0.12237854874161645, 0.11362779105219449, 0.11199026825177281, 0.1180808387110538, 0.11871835369415462, 0.12002932350299174, 0.11455571157988445, 0.1177777518070559, 0.1172363022492665, 0.1183346237383007, 0.11688326575588559, 0.11846230028728716, 0.12374554709675495, 0.12139769499367956, 0.12995204307585076, 0.1344653178880096, 0.13373901043543168, 0.12709172328436144, 0.13299780454439633, 0.1301995794741247, 0.14069071277034048, 0.14268982118579748, 0.13247930156048043, 0.11431295047196526, 0.12839005441722945, 0.1094880942324825, 0.12382523984831961, 0.12988458312546483, 0.12639052893496783, 0.1282063529850333, 0.12226849401106271, 0.12681356485398904, 0.12602497425612658, 0.12862705636049376, 0.12847868889177966, 0.14151833334032318, 0.14592776277154573, 0.1576878757897153, 0.16574039261613494, 0.16358015669785975, 0.17246457140031202, 0.20125460587498598, 0.19846517524663618, 0.18920740636171599, 0.17470139855948694, 0.17935044209315992, 0.16216079366296474, 0.1504993194735541, 0.14692790007609263, 0.1365205411725803, 0.1332158890011615, 0.14212783487948827, 0.1497780297680426, 0.13465559340312322, 0.12397652090827056, 0.11830906580848151, 0.12633300655950574, 0.11917761172100168, 0.1186030675306245, 0.10670701784729206, 0.08962843401156056, 0.04077728959651339, 0.04958900440827851, 0.05157633934254733, 0.06290774418335093, 0.06455201923182823, 0.06141813230497361, 0.06223649707915379, 0.06919513997043443, 0.06532502519651545, 0.06393989533559111, 0.056646096846025104, 0.05800119255715767, 0.051896220491032964, 0.04992036831905028, 0.0541357645323056, 0.0489482909591467, 0.05306926479677082, 0.05751541905526942, 0.07363592176214775, 0.08044799322698662, 0.07032153709953336, 0.07850125116347065, 0.08382532117039032, 0.08469726705604907, 0.09580930105517152, 0.1010416503293206, 0.09194904932827572, 0.09129885135396604, 0.0756188659217914, 0.06620158481453371, 0.06344422267397665, 0.06885113153582992, 0.09056259973468803, 0.0957746783502654, 0.08197130134044969, 0.08777892851147913, 0.08088127932933618, 0.07033941378909823, 0.08102734754745533, 0.06529739957412195, 0.0772678128245392, 0.08125632610490546, 0.07947353597235374, 0.07693630512874838, 0.0754976847489608, 0.07242994952602412, 0.07473790815023501, 0.08485953987473874, 0.09929842013223161, 0.10786748692426967, 0.07421332117890189, 0.07336143954051633, 0.05461546891567957, 0.053962317846455644, 0.054943062152871126, 0.05392212441563756, 0.0504036790314136, 0.05081144175298887, 0.04799381565210829, 0.04992697354018088, 0.05065695270724255, 0.04483261695523354, 0.04429932779994296, 0.0421797833498348, 0.06018678319134486, 0.06247365317252471, 0.07089781366237094, 0.06946956519948608, 0.06255843953079807, 0.06182058401260306, 0.06560563575365616, 0.07356695109053288, 0.08483822125721752, 0.10210957969262827, 0.11220205239075956, 0.11427225759967236, 0.11658394873122285, 0.11138460905486229, 0.0888259947688927, 0.09539236056251972, 0.08077665717892024, 0.08022087104478723, 0.07563937598059954, 0.0751810543806121, 0.08720162569493697, 0.08566426011507586, 0.0847442876495278, 0.08450506787089568, 0.07558098498270804, 0.08656267790484831, 0.07021238125197289, 0.08414743954959097, 0.09334383612968888, 0.08445381831766402, 0.08814974148670954, 0.08004182937111141, 0.09514057525593053, 0.11056997675460507, 0.11043392645551026, 0.1118093488324771, 0.12203171226096994, 0.11869719158263888, 0.11551185161480698, 0.12097500837337122, 0.12174088770968565, 0.12072661263102057, 0.11449567605129254, 0.11903691570937096, 0.11537438724521779, 0.09429566451558563, 0.10024499364970615, 0.09090608452430812, 0.09291972602573938, 0.10020612040775835, 0.10442200880500135, 0.10634145884314075, 0.10643249156892273, 0.10432125323868391, 0.10510161575314157, 0.10826510013763996, 0.11965978861782517, 0.12211558362932251, 0.12573866297827033, 0.12804493344904722, 0.1306986908709851, 0.12772456657316084, 0.12180220865456354, 0.1218539196414192, 0.11739666934890901, 0.10197569352972202, 0.09371921333317071, 0.08496358743018273, 0.08518792537551345, 0.08719334479622379, 0.09301159557440579, 0.06429050699428583, 0.03659434400646088, 0.04369151897854172, 0.04995713202383568, 0.04585901920826381, 0.04576977210450781, 0.04882434341895041, 0.04980463758380401, 0.048409643397177696, 0.04763815186029154, 0.05779449768771471, 0.055895176607124064, 0.06454469776949283, 0.0697445209779595, 0.07611842384872178, 0.07821224465036553, 0.07277671431897387, 0.07158516863750106, 0.07992609429001586, 0.0807005479127271, 0.07556107881719351, 0.07246337072770767, 0.07097958522090646, 0.08650967864564173, 0.09507739050240888, 0.09568916873114862, 0.09873787831132008, 0.10237262326169881, 0.0973080945924869, 0.0994212902608486, 0.10098534511634402, 0.09980487752291212, 0.10417808710084452, 0.09802037921888654, 0.09238217469497355, 0.08257884791048789, 0.07182249858989831, 0.0782950124343095, 0.07778505178452282, 0.08222037835711628, 0.09111697186169547, 0.08167245949696958, 0.08259892824517598, 0.0841671373233743, 0.09517349378084466, 0.10022345695128537, 0.10204520859991144, 0.10951927157641628, 0.08497431730396843, 0.0788903524753935, 0.07249710916240218, 0.07363257594356659, 0.0721779653948558, 0.07112144268660678, 0.07761411470518632, 0.07358844327485094, 0.07397818601386646, 0.06860841960944719, 0.05106449401184897, 0.04940389808430952, 0.05379682447774222, 0.05730528104174577, 0.05774479417534184, 0.06415975317523293, 0.06885559816713589, 0.06577957029074673, 0.06688683196556573, 0.06462225942062366, 0.06623846247100695, 0.06303921665048087, 0.06043621554337806, 0.061188615408604305, 0.05989366873086764, 0.06289416456800179, 0.07654450088504305, 0.08682157883941974, 0.08702215294782832, 0.08435312273345838, 0.08362104551581961, 0.0844368098495072, 0.08970534111118886, 0.10096354033124534, 0.09331889755831049, 0.10065216030855689, 0.10000269596587946, 0.08973739998060397, 0.08331017375929423, 0.08199327604468833, 0.0757651790393628, 0.07172009669377476, 0.07559157794792697, 0.08843071344906522, 0.09412225725329873, 0.08935184637265586, 0.09331278801391285, 0.09801764362022128, 0.10238775287297588, 0.09642137844908286, 0.08332668288473141, 0.08924460216728168, 0.08028820175954814, 0.08116830456007718, 0.08491979499513114, 0.0926540349372445, 0.09699732651923657, 0.09850408225059132, 0.10179091601963189, 0.09695290672440612, 0.1030686529099809, 0.10481495570669164, 0.11101959228300941, 0.09223318431451946, 0.09115640281732787, 0.09366637966557696, 0.08106904458278, 0.07864902165485281, 0.07769057853503093, 0.07676215660110337, 0.08393190312608866, 0.07405764490583827, 0.07225742496030148, 0.058849162215613586, 0.042724373994849754, 0.042001552776088566, 0.03759879983222373, 0.03317755394329718, 0.02991484505805673, 0.02940245518926915, 0.056394398526096706, 0.07179258886959758, 0.1002589993794059, 0.13242312830385572, 0.12929993295729625, 0.10259366517483065, 0.110979913832383, 0.12591617621970502, 0.11902080346912171, 0.13840064293464122, 0.152451111659072, 0.14958212150012662, 0.15358938590872317, 0.15486319343930594, 0.16752401558739471, 0.17597302962032768, 0.17606126769903868, 0.1595099051683212, 0.16102715850654692, 0.15598071268813374, 0.1595546583708703, 0.15777045465236794, 0.15499590342653236, 0.16020316381944444, 0.16234570961696798, 0.1544515505881632, 0.16456670314256494, 0.1790982787532802, 0.18474433054667555, 0.1837064823489558, 0.17514256025621988, 0.17819091803508852, 0.16888106726481364, 0.15927581923623535, 0.1595102898080612, 0.15932896943060754, 0.14237263291232075, 0.1446084911055719, 0.14830874478782527, 0.14575560132769444, 0.14301617199431943, 0.14691223947458426, 0.1478778200679679, 0.1427440327983453, 0.14099420290864473, 0.12199903436157014, 0.1265603926850493, 0.12224490515175676, 0.12722443321565435, 0.10796070779229561, 0.12756658726849482, 0.13261773628894766, 0.14421329137473998, 0.13800695161880194, 0.1422636943613959, 0.14601313523545986, 0.14527894508379538, 0.1398286717802838, 0.12374322535704042, 0.114729885280341, 0.10821137819909828, 0.11579493635070995, 0.11611372972423474, 0.13246743376573725, 0.13081422651846153, 0.12225965828667142, 0.12874617429651214, 0.12769141038728998, 0.11925206758055089, 0.11546955494025793, 0.11639198402244538, 0.11073698974846642, 0.11934489539380522, 0.1107284407514691, 0.11196274418189836, 0.11529221743078795, 0.1171377015955118, 0.11367157978553984, 0.11288574070490931, 0.12032921811665973, 0.13421578454829425, 0.14380511496482545, 0.14169665691390348, 0.14160848217129626, 0.12915432098414295, 0.14278317207553548, 0.1484712434625099, 0.14648219734463275, 0.15762389709581026, 0.1555786963193676, 0.16080852680891133, 0.16140823959557715, 0.1442868273212295, 0.13675238928363248, 0.14074917030398904, 0.14334976301126295, 0.1490229825226046, 0.1556163927693329, 0.1646185416635492, 0.16304067686681445, 0.16061350210344266, 0.16866115810534374, 0.15812860426975828, 0.1648024336672648, 0.17295646801906706, 0.1683506241541269, 0.1474507758385114, 0.15141087699273814, 0.14725186508095406, 0.15064668175763224, 0.1481004945722152, 0.15247397255457734, 0.15800651425669063, 0.15534405505643578, 0.11926658483588568, 0.09192544590125715, 0.08664829599680038, 0.07695149611449922, 0.07866343793397644, 0.0796266352167925, 0.07794767055690195, 0.08025466358798766, 0.08602732677165076, 0.09621549878363905, 0.09829514818311952, 0.11185558827057251, 0.11746347073837644, 0.1113405962403511, 0.11644391966835657, 0.12757143120915898, 0.12187093510277541, 0.1267289226571442, 0.11620119514184749, 0.10992682555522515, 0.10976757314745375, 0.1103807310334496, 0.0982484558702497, 0.07267228055222356, 0.06939190523350164, 0.08200885374521608, 0.08275753777795677, 0.08412892608249331, 0.08651818782768639, 0.10009205289998445, 0.09691892623986367, 0.10519292806928174, 0.12895006389117075, 0.13960265017311968, 0.14556478298011666, 0.14334889564471526, 0.15392876186646465, 0.09209978216098613, 0.09543035453269798, 0.07792734790208727, 0.07245662496215724, 0.06976440140681947, 0.07070973743859951, 0.06326291168611355, 0.0641150245045147, 0.06707967987005567, 0.07095806055022996, 0.06914101103760625, 0.07856701905838413, 0.07873371568506166, 0.07097268221477211, 0.060429907854068675, 0.06657445198128895, 0.06407278438670252, 0.06247590711207162, 0.0621332728933251, 0.07321668414037022, 0.07841465014575202, 0.07642695968842417, 0.09095554277715506, 0.08836105368883965, 0.07695929989678421, 0.08357251899161083, 0.08009071012358879, 0.07093957106338863, 0.06867565080707595, 0.0668969096386523, 0.06854394711312585, 0.0606566364955494, 0.06034696856143015, 0.05577853555556829, 0.06568732180326872, 0.06444845375446348, 0.06841546828549214, 0.0805739248158105, 0.0842961605355125, 0.08146435138643626, 0.07969148418162128, 0.08096459360276684, 0.08950182077685648, 0.08491692983565041, 0.10574558303630935, 0.11872168546387205, 0.12849173174133374, 0.13874974671603954, 0.16256263401885113, 0.16253285582478266, 0.15624691465852764, 0.13625733044269384, 0.13131400207955538, 0.14351248917529574, 0.14160258803875556, 0.13930025613789532, 0.14375081706555143, 0.1502528004410466, 0.14924483518047776, 0.1492375782554332, 0.1483275726429959, 0.12230391863525404, 0.10146388454580674, 0.08778630259073741, 0.07443729198397758, 0.1036670660632149, 0.1059676339029488, 0.11493561787380513, 0.11074615266570899, 0.12732935579013122, 0.10418135102616013, 0.10233666388475327, 0.1072159489586903, 0.10704514336374804, 0.11477991399679033, 0.11607542594245775, 0.11136011708225851, 0.11590523148214293, 0.12066707083486324, 0.12121339435900921, 0.13099482565326526, 0.12650092482134162, 0.11435083087877725, 0.11108273526292962, 0.09474099180613757, 0.08705698488009359, 0.07639342674607208, 0.08228772719274609, 0.08342642309657604, 0.09000950872921906, 0.09676138874388085, 0.10634044142638509, 0.11061248946078907, 0.09775774141904506, 0.10032757620043051, 0.11171892508188878, 0.11033567897524024, 0.10911884179885238, 0.09927144286415474, 0.10350015179074974, 0.08602491757193692, 0.0864000235069043, 0.08619890977444009, 0.07445812901986426, 0.053572616533141534, 0.04838573463078759, 0.04377736159694028, 0.040486369549422904, 0.06615273661075016, 0.06589687844979636, 0.06501433709885908, 0.07230963328294826, 0.05907800879549475, 0.06354658547587601, 0.06352100959265411, 0.07302899702685506, 0.07419123507627923, 0.07746364613892484, 0.07825131081110992, 0.07896372803760138, 0.08335257676190894, 0.0741342045341784, 0.08393909488121311, 0.062056322070312406, 0.05452213320612115, 0.06171296871840453, 0.07045353730444294, 0.06675196101386521, 0.06814476935680067, 0.06163228990822275, 0.052517313080905424, 0.03924967731546458, 0.03936590981889624, 0.031668467345030885, 0.02285832111024716, 0.03157405956471686, 0.022038415110280627, 0.05357593450679299, 0.06263263358667326, 0.0657331154616938, 0.0581227907090161, 0.07195401045121122, 0.07612345208331106, 0.08190801941228867, 0.07768919340845203, 0.08999941879338377, 0.0927406565083532, 0.10239079300568187, 0.10306463258746212, 0.09619957213794131, 0.09786883910801457, 0.10139731772365052, 0.09635551791620967, 0.09846060209183055, 0.09661734854968926, 0.07027404688516176, 0.057446694255689656, 0.05846888538974331, 0.046633135028923564, 0.04341722346726292, 0.025867224005066615, 0.02635896986643575, 0.024704096056820023, 0.030944419719089712, 0.08419630346987764, 0.09088963458994329, 0.10806034548643267, 0.115978314205397, 0.11786107045223342, 0.10496210120621992, 0.11522621029484197, 0.12177654419518266, 0.12109210964052237, 0.1309643250320403, 0.10365794696208813, 0.08840049778499504, 0.08007509903782278, 0.07272903193495307, 0.07261258882081684, 0.08012512386602388, 0.07081100506255736, 0.07083668204477211, 0.06427459926825389, 0.06893546160670842, 0.07356837487054543, 0.07504879251584992, 0.09479781812123828, 0.10052962319415987, 0.10099817694219482, 0.1131317184078087, 0.11888113188226367, 0.10396035602092507, 0.0960613933937998, 0.10193329236971156, 0.09218659017358238, 0.10402762064541601, 0.10350856761624222, 0.1004392920839906, 0.09050330091800761, 0.08696409626163504, 0.08384395798889815, 0.07772017861750338, 0.07379756061598824, 0.06486355458660295, 0.07006791901667889, 0.0794584780580411, 0.08470051716108803, 0.0997887448853067, 0.10019747851456486, 0.11860087419460677, 0.10645815749708015, 0.11878603438964937, 0.12483494759918619, 0.12955144979963756, 0.1316936844156935, 0.12674696771971003, 0.1231163539718176, 0.13557024894330041, 0.11968566256803559, 0.11672655772859383, 0.11457902269713183, 0.1185221367067856, 0.1342376600719858, 0.1318850611718418, 0.12204610501906203, 0.11307490915425297, 0.10057880575283827, 0.08772714948559843, 0.08066363742290564, 0.07343024966355031, 0.07381783890996799, 0.07518488827856296, 0.08067316417544489, 0.08759102153911161, 0.10327876992506622, 0.10461125404229817, 0.10884765153268093, 0.10623592799041942, 0.1186995005057398, 0.12505011897857504, 0.12343217178931283, 0.12019392844789163, 0.12555128789547515, 0.12385549897031889, 0.1260259324133523, 0.12230681286436926, 0.13072820252946987, 0.1341743777224494, 0.1364224541133806, 0.13693949520263077, 0.13790431871143372, 0.1209309487917135, 0.11053348349600751, 0.09656842371982627, 0.09847167300172134, 0.08631410048881424, 0.09371353110100442, 0.10960833087394377, 0.10241601704091109, 0.09933326488176895, 0.09565257436039966, 0.10279613472991944, 0.10692871690142344, 0.11394313700923236, 0.11042028188840562, 0.11358437808143884, 0.1080196074605475, 0.10493029323689429, 0.09933264673009648, 0.11342915802007798, 0.11475993291530537, 0.10080408372582311, 0.10090104553203205, 0.08827534507334871, 0.05359525814366339, 0.049131620745557436, 0.040028543372538444, 0.04596043540341785, 0.03888918597646816, 0.040624352299918204, 0.042802158021463116, 0.06791040080716337, 0.18098368217650146, 0.08878705788590352, 0.10174612226672484, 0.11392852444933009, 0.11680452698499078, 0.11940336958494728, 0.11129780876666213, 0.12021066499992124, 0.11189814105286898, 0.11329031181730244, 0.11224661162201496, 0.1034616977011466, 0.10977134074549175, 0.10215168718421916, 0.11642852260035044, 0.1015799775286217, 0.0950133912115517, 0.09440975182151587, 0.09730487141366678, 0.08987191769941844, 0.08318520087823442, 0.08670787568048983, 0.09324107498335993, 0.09488492546635613, 0.11257476725999672, 0.10936773560564671, 0.11065060519849572, 0.09918434788689101, 0.09218098131488975, 0.11827672222042472, 0.10382824602995201, 0.09177068238318287, 0.09051389772457155, 0.0876347802452167, 0.08739807829918962, 0.09772345485991513, 0.08085896246444145, 0.07035116873075153, 0.08017012426958453, 0.07648421435674507, 0.07756559707859373, 0.06582015310809092, 0.07450296141032872, 0.07389285010556272, 0.07332843816447643, 0.0787023287402745, 0.08344285013856018, 0.09212818806499429, 0.09694832877010733, 0.10667812337691855, 0.10914818599357688, 0.10458231363392437, 0.11370727926478279, 0.11962046937075091, 0.1204071441875215, 0.10679966530007506, 0.11080906429659275, 0.11897222843076372, 0.11152275589870417, 0.11646316090941568, 0.1019178397734869, 0.11624485480113668, 0.10443688465932305, 0.1179346004803359, 0.09745754854650454, 0.09679324819809576, 0.0925299525455574, 0.09224705082665616, 0.09219676632683464, 0.08562048690596266, 0.10103607011191643, 0.10608946797165218, 0.10323753961760747, 0.09731010890111025, 0.09644981039362217, 0.11338814244193897, 0.10815597248261101, 0.11034973447819933, 0.11910690613055923, 0.12287905347884155, 0.11434744832583547, 0.10922409562525694, 0.11658017983537257, 0.11574324751241631, 0.11578506571093446, 0.11920525874717208, 0.12432682723365751, 0.12843042567243762, 0.1153707398788345, 0.112025301114691, 0.11492665894396878, 0.11369213351198923, 0.10260909949842985, 0.10679087469475754, 0.10963737143939653, 0.09976110039380016, 0.1079350578643084, 0.11578387865927056, 0.12042997984972087, 0.13262820080610843, 0.1463580878758839, 0.14414908448199315, 0.15159115725595335, 0.14862730047636039, 0.1453347905281416, 0.14255017700260783, 0.1383967737563895, 0.1407148147276439, 0.14030476868989417, 0.1578554626023717, 0.15862457403852478, 0.15203500052743465, 0.1513272097787759, 0.1422855289719594, 0.13545549819091568, 0.1370636984808642, 0.14180223628794786, 0.14239895473131337, 0.14368908259556573, 0.15036549899485036, 0.1487180980080663, 0.15342915165068166, 0.12952801182889134, 0.09496116911224377, 0.10053108482749447, 0.09724925024820004, 0.08950850039970376, 0.09149037638722006, 0.09553000540537995, 0.09385384427195781, 0.09303698196962462, 0.10118089510662849, 0.10327678091927543, 0.10861309834271893, 0.09210244022257838, 0.10621787541231625, 0.10542537587024486, 0.09196386035186521, 0.07368021210136266, 0.07220445478154519, 0.07438772378040763, 0.07548584879961379, 0.0751794104896865, 0.07457039440218138, 0.07411123983857862, 0.0829006589607201, 0.08615992626235316, 0.0874968628881019, 0.09068964138497193, 0.08407553912856841, 0.09166196473261168, 0.08965115708017843, 0.09743709764778857, 0.09357683305474246, 0.09012854641088824, 0.08847982420326712, 0.08552990425048335, 0.08491331708580518, 0.07777600309615315, 0.0714949633340771, 0.08479306892813733, 0.08725147550594789, 0.08682989895284036, 0.08406975902111034, 0.07940449865960961, 0.08189098101624667, 0.07819921503606539, 0.09155447321244818, 0.09162564444905712, 0.09421907383983313, 0.10177375228908973, 0.11204135476435534, 0.10486276351933788, 0.10664974856548443, 0.0977581239804164, 0.09204834121720425, 0.10147772770236597, 0.09963067024258951, 0.09274150908070104, 0.08742211901338473, 0.0951670297989373, 0.08565914515942424, 0.07978035188735169, 0.08441357895717011, 0.0813682182182558, 0.07962997739365721, 0.09233520088911767, 0.08650779039816812, 0.08473146558243178, 0.0828249386482961, 0.08126168986673779, 0.08246765506199649, 0.0853211344101518, 0.08518402374406055, 0.08827611213720651, 0.0875932317770681, 0.09441548557067996, 0.09946123715121537, 0.10985962290173532, 0.11586726356861728, 0.12306967206782223, 0.12246461156817023, 0.11926942944703228, 0.1363299649530393, 0.14142707996444934, 0.13649334609127628, 0.1420490970669911, 0.1454715474911853, 0.1530075570334189, 0.15538768529862002, 0.15000774372292103, 0.14784140745129132, 0.14531672283067298, 0.14159571858472786, 0.13622415178082814, 0.11629456934443855, 0.09292539536346756, 0.08945155809091876, 0.08853731164249082, 0.09300291917946057, 0.10010067500415834, 0.10949306646421332, 0.10910822966660093, 0.11265772268665106, 0.11317636498894589, 0.11086484680099068, 0.09795558673882218, 0.09616758365541453, 0.09802708505119637, 0.10421017513104705, 0.09738239476344468, 0.07948651159682206, 0.06315274111379135, 0.061389113493582025, 0.06600424367904609, 0.0634923836652149, 0.07413923991402932, 0.0731083567935529, 0.07511487642242379, 0.08126068830276223, 0.08146535702796795, 0.08414046515363427, 0.08886908771752147, 0.08910065943637646, 0.10340978857865117, 0.0984990085429264, 0.09945679095926338, 0.10812526263518143, 0.10605644136433054, 0.09973956820480506, 0.09256756610911293, 0.07852864865441725, 0.08277697402505724, 0.07684449749621246, 0.07316533333160508, 0.05718011130350994, 0.05663872932362613, 0.07422286935022998, 0.07765271360074372, 0.06661009399125964, 0.08218505152359146, 0.08884104504304813, 0.09727097310558565, 0.10227559985044685, 0.10768287982338842, 0.10891747024608733, 0.11144716165779897, 0.10029445311865703, 0.10171693448107057, 0.12099001626510529, 0.11071053205781752, 0.10944603775965363, 0.10483400992600145, 0.0958886981048524, 0.08814328172296702, 0.09927375360673174, 0.10118728904322749, 0.0818137407338387, 0.08996655331690201, 0.0726390345335634, 0.07008406579498312, 0.07714214721121981, 0.07905337827467004, 0.0840693421674803, 0.08142172867226746, 0.0803459837834995, 0.07134093231771801, 0.0747869456838517, 0.08209030786689375, 0.09210242024584205, 0.08934449401278778, 0.09847741751983538, 0.09640790722963977, 0.09795725343487559, 0.09881384435503152, 0.09629631314421402, 0.08205075682580285, 0.08792049381437358, 0.07894280838517936, 0.0842528737495847, 0.08555121606857646, 0.08176544851545409, 0.07382876846634501, 0.0844192589335346, 0.08678655321808817, 0.08429504393808049, 0.11883547860185253, 0.08478570858083627, 0.08036568481855022, 0.09324788326917097, 0.08864812051046894, 0.08600140547028262, 0.09248082446282571, 0.09238358475721065, 0.08898064494088997, 0.0898445910841864, 0.10596389028467279, 0.10885099732834094, 0.11053460193013644, 0.11164806119608565, 0.105691885897459, 0.10521138544321806, 0.10722452506954354, 0.11408448851895694, 0.11072137017330616, 0.11836044608983308, 0.12051043451427718, 0.1170109974295927, 0.12253344490052444, 0.11606199463322664, 0.11390671047080705, 0.10944329432703065, 0.10880888301437851, 0.10357870047095469, 0.09784133173179468, 0.08121043612876822, 0.08709984300413712, 0.08042935976745519, 0.0834772588046197, 0.09282641934590591, 0.0970992343196041, 0.09264357357638046, 0.09044946511419506, 0.09239077806337877, 0.09174753785958104, 0.09593366613011446, 0.10064848963039846, 0.09673108380477258, 0.0996820271771873, 0.10204462474385269, 0.10049815840893112, 0.10453031227513873, 0.10652953871078272, 0.10606104673957782, 0.10987861735581789, 0.11048199614466926, 0.11048009775893844, 0.10892397414504508, 0.10368921853835109, 0.10241169662805595, 0.11156311393785683, 0.12228072620476614, 0.11815547010964253, 0.11957621797365094, 0.11921504581364925, 0.12423614215787447, 0.13168061001824527, 0.13923161056932298, 0.1291155931642355, 0.12062078175223975, 0.10500030662656659, 0.1115167612723742, 0.11648299898245847, 0.12430211145505464, 0.13472157018819475, 0.14072695483365188, 0.14502921477861846, 0.14363883743018652, 0.12394357078547792, 0.11117063510417072, 0.10804900059143675, 0.10089758046459733, 0.10344263436640251, 0.09329933638563212, 0.09415372805805838, 0.09418952063422827, 0.09124453757657199, 0.07667545553845664, 0.06796626116165594, 0.0700271004689581, 0.06888774743262566, 0.06484197578659152, 0.06293118722103339, 0.06253303741370586, 0.06309861595776628, 0.06831054002356379, 0.07314016243359932, 0.07297411696706033, 0.06770432830791154, 0.07456021631139731, 0.05947744341588489, 0.07187340026834957, 0.07803937018125617, 0.07891373537936908, 0.08106224520150095, 0.09496790716591579, 0.09336850016868375, 0.08889825374270892, 0.09676433873735753, 0.09381841243295916, 0.09472213544305236, 0.10287968447150396, 0.10169260392188499, 0.09320203547045755, 0.0983836406148301, 0.10380417860761729, 0.10128998178642935, 0.1022232177663132, 0.08726017578041748, 0.08269431432710334, 0.08465603818045504, 0.07387696285230387, 0.07181439804829678, 0.06977514434667667, 0.05908179143808919, 0.07415935639874646, 0.07515011105606409, 0.09937476606180262, 0.08667158354503718, 0.09768699260306557, 0.12424914793726022, 0.09729109197380817, 0.10078047576350452, 0.11752461149193526, 0.1338284569091533, 0.1249985530328115, 0.09379993527757506, 0.10332107604228292, 0.09669159647628628, 0.09890374541595609, 0.11109135505646735, 0.11010027483165187, 0.10059464626827015, 0.0973067782099341, 0.10059563834507582, 0.10874594105052833, 0.11652545406147642, 0.11309821936466452, 0.08924238195091738, 0.09094114984946634, 0.0921564038460725, 0.09039974096254814, 0.08019041593800565, 0.09233885900897852, 0.09795318593316817, 0.10575509573743058, 0.11100125521344296, 0.12127789789852178, 0.13215304606007125, 0.12330023623999276, 0.12103997360084863, 0.10599172029084478, 0.10305821920447474, 0.10770611766338663, 0.09764052991452948, 0.10846720641752541, 0.09803336659478412, 0.11433554199277533, 0.11997181174858673, 0.11998556074856317, 0.12373101661574966, 0.11484951428377209, 0.12076286459322093, 0.1266863173163923, 0.11025333217951187, 0.10463374400125972, 0.10755581004843365, 0.09745469289992521, 0.09510051972797653, 0.09782626757663024, 0.10014281784533288, 0.12168916887848104, 0.12421293962328243, 0.11873075254408556, 0.12603270901605745, 0.12518562476595557, 0.12387178598612604, 0.12298260748094438, 0.10750879809112587, 0.10267575293445969, 0.10414226440690721, 0.10175870944499579, 0.11919597322457631, 0.12053940079597344, 0.14433319208467843, 0.12570063134032075, 0.11915001780311278, 0.10065688135287085, 0.09430150649433286, 0.09425402176770194, 0.0935675993367261, 0.11625037908699329, 0.09988022606305144, 0.09954542060304167, 0.10306715603111577, 0.1033023825380138, 0.09868994073166085, 0.09899699526735414, 0.08268075970653123, 0.07986382620219781, 0.08700888069472712, 0.08187853623721257, 0.09081887504369396, 0.08125038933308976, 0.08763027643552074, 0.08650283295154601, 0.0884782736322906, 0.09454351864930208, 0.10074955816368614, 0.09921570312561565, 0.09805075881767315, 0.10104265462776056, 0.10442860867093318, 0.0920419412512021, 0.0890381889435985, 0.0598394850196267, 0.05006150825241381, 0.053784940248172014, 0.055026567267541064, 0.04290956268406977, 0.04159631848920213, 0.04678600416329502, 0.048641897043967326, 0.057213683212540244, 0.04943141475353445, 0.0390628960787668, 0.03481482768570977, 0.03314363209148706, 0.02229166238148358, 0.025726444537937734, 0.03197470120194554, 0.03167200123836391, 0.024491385118282513, 0.021957611021904473, 0.02214515480243457, 0.03361856423524009, 0.037483893013228506, 0.031111644405439065, 0.03614797147596645, 0.030122222093253555, 0.02962197038146471, 0.033149434864623746, 0.06025768263862171, 0.05965343946846792, 0.05957910535175375, 0.0730194989337753, 0.07209942923932408, 0.0788854182937948, 0.06912859681471757, 0.06632910856686586, 0.07926621598079694, 0.0796528313016031, 0.0943311484277328, 0.09901891444357176, 0.09823114074136396, 0.10747372834245228, 0.11968201433559009, 0.10215725995927818, 0.10695143654472795, 0.09849131736966156, 0.07807154322343784, 0.06331427180608379, 0.050510237739679345, 0.057065786988370976, 0.053868718144031866, 0.06219879905863515, 0.0580721923898382, 0.048239578417512134, 0.04859478256169131, 0.050470947650675974, 0.06618037150620135, 0.05726605791234747, 0.05776281465716461, 0.05783176390762929, 0.055261549168036404, 0.060184911157081224, 0.0649852299012809, 0.06797242413797892, 0.06785703851505323, 0.06787829932751704, 0.06294808027426585, 0.062153951757922196, 0.05318279470542382, 0.05365740449990947, 0.04305132557497897, 0.04715101113644108, 0.05072013768360011, 0.052948791286198296, 0.050670108814471135, 0.05748864614111869, 0.05606478926188564, 0.0828964690169621, 0.09225331467826314, 0.10092001425901627, 0.11095472827055892, 0.10372641021966211, 0.09764819293036581, 0.09425820462992171, 0.08822729022767375, 0.07876656350966219, 0.07598808270259083, 0.07981372736624773, 0.08258904152728644, 0.08201440626564667, 0.08712477902276908, 0.09324270678480166, 0.10289639334534503, 0.10357458994363908, 0.09641415499403858, 0.08408658711797065, 0.09411994731085807, 0.09019322981887787, 0.08482440779964781, 0.0923380695213205, 0.09935244989732585, 0.09812230561845472, 0.10438772008106126, 0.11552373320158575, 0.10784557862599997, 0.10999178129947196, 0.1064799954008526, 0.10614920187529463, 0.105508601425542, 0.10995414809708695, 0.10472630479429741, 0.09399119506033597, 0.09481559848671996, 0.0945924434588997, 0.09479378096754026, 0.08793063529091655, 0.08517683674637373, 0.08915665040273507, 0.09267724806965205, 0.0914887499781442, 0.09065156038604363, 0.0874016494588273, 0.09560535541377607, 0.09140714307394929, 0.09493909459803745, 0.12350971460044323, 0.1093279591123754, 0.1256658676775556, 0.11559685862282376, 0.10910689188926492, 0.11523910663758777, 0.11833499360875384, 0.10666301767550851, 0.10794663319111766, 0.11509245843468971, 0.10630923618888069, 0.10320799249201117, 0.09262697094200464, 0.07791792349814905, 0.06838571720354875, 0.07295902438836599, 0.0787358173546473, 0.0689308652754612, 0.07367212877069941, 0.05184476569822615, 0.042703606025441466, 0.04065910118211304, 0.05092075316117241, 0.05735005878760039, 0.06405721359552774, 0.059164447934115384, 0.08532881226477818, 0.09765732703858246, 0.09842012407174863, 0.11117122784607845, 0.11924348550137535, 0.1198236532316975, 0.11488210426751073, 0.11385389533600952, 0.1301921604838241, 0.13815461811226715, 0.11154468712029124, 0.11359415051408053, 0.10694224228214397, 0.09379858405530121, 0.08748885706324783, 0.08302562514420823, 0.07831520867456815, 0.07757425536540799, 0.08212390113064108, 0.08834272865581788, 0.09012847530871661, 0.08842460504263508, 0.09216574180791876, 0.08956694334042864, 0.09112561705520342, 0.10018567762312507, 0.09171155597653785, 0.09562913975265351, 0.09450028171391131, 0.09610110484038345, 0.10742700845642386, 0.11533286432448328, 0.11143210796420606, 0.10563529774481915, 0.10025864568486341, 0.09499706774810467, 0.08745560856070583, 0.08040306165427061, 0.0815986814128257, 0.08216796086551481, 0.08384491246509315, 0.08064357195996333, 0.06927340861862138, 0.07028479491917095, 0.07099352724389177, 0.06803510942289909, 0.07412163812540548, 0.07519325142668098, 0.074855495037875, 0.0796410512724203, 0.08614363014148924, 0.08359312435521932, 0.08739003945046757, 0.082897431441047, 0.08571568578714713, 0.09224910583655391, 0.09421491156662266, 0.09351206013704735, 0.09826727700950248, 0.09467098276900006, 0.09804633162983042, 0.08148593894949976, 0.09292116119346043, 0.0842263691040051, 0.07426546267380135, 0.07043237976856398, 0.0697904053935906, 0.08840014323007363, 0.08692185994831936, 0.08548353121891983, 0.083433329028538, 0.0818131719240403, 0.08262673182048755, 0.08588130222644524, 0.08475878595891136, 0.08859508625028718, 0.09489980409792104, 0.09220391683990667, 0.0831390699939546, 0.07388322781956236, 0.0674495135110807, 0.05811966002008225, 0.04823115073804371, 0.04668604560025315, 0.03690949958447953, 0.026548060613104316, 0.017347953959575786, 0.008297600796540714, 0.005933491448799727, 0.002444778532391451, 0.02014836151630463, 0.017116161589968426, 0.0324036191231927, 0.03683392004809434, 0.04711037622099026, 0.04871316366172891, 0.05094048311260989, 0.054497036287636316, 0.05496375933490129, 0.05195543062284955, 0.05715717264339736, 0.05664193087911779, 0.05851215251516042, 0.06519083288139826, 0.05516294793856241, 0.06794182636782203, 0.07621085177480538, 0.06316504777908147, 0.03518347360132762, 0.035486053507376686, 0.052774417367755046, 0.049749959056202726, 0.04586806950113746, 0.05453850960017465, 0.06199786054665045, 0.07302959201088527, 0.07842586286081812, 0.08522796809479141, 0.08320131808021691, 0.08310561265863733, 0.08258425596015534, 0.0765357936908129, 0.08043723389719433, 0.08520707090148755, 0.07561927317952791, 0.0819936408915056, 0.0752735486866242, 0.07391449011248208, 0.08191653348277046, 0.07255763990163808, 0.07170156501374207, 0.07492418029816234, 0.08038936181811349, 0.05721480184801389, 0.04726101540571567, 0.029524025912049542, 0.021378849294365867, 0.022520036325742218, 0.0208973635627943, 0.022532776702375183, 0.023597264990596237, 0.024018159328006633, 0.02347438586658537, 0.019899221623308237, 0.020511092077994834, 0.03730656041558597, 0.04229612196822468, 0.04051770666042783, 0.03201870246805681, 0.03148908547781016, 0.03524215665298436, 0.035525690284291825, 0.03714624319852658, 0.04410181056465044, 0.04496765957165012, 0.04243007584647682, 0.043871492532502804, 0.034424554883610195, 0.03322012807942756, 0.02767921041527794, 0.028870389211516887, 0.050122268687100194, 0.054729619364457936, 0.061812876001491816, 0.07292924143046745, 0.07885580342654305, 0.06824613275417848, 0.06943754788213202, 0.07655342530434331, 0.08541930812900744, 0.09606517129196115, 0.08719922132752979, 0.09096722898306958, 0.0888477896119408, 0.06912191205311957, 0.05901531889148662, 0.055681034906635375, 0.06895210663519273, 0.055495919952984585, 0.0536962430615652, 0.043372065647015234, 0.05338973060974812, 0.05744988798482343, 0.06469889548846249, 0.07219866235697212, 0.07915962452922387, 0.07105914726671736, 0.07743198713754645, 0.06522361625518094, 0.07547552883718882, 0.08346481488585485, 0.080394368879312, 0.08283123789721179, 0.10900514909774706, 0.08219924811997836, 0.08223846633765111, 0.0879205852239601, 0.09518294704174823, 0.08601921156065892, 0.09201084242992343, 0.07662452171190264, 0.07117457615009132, 0.11764488810992764, 0.06517064528904652, 0.0839657556869845, 0.0912430785280574, 0.06884039244085804, 0.07469178044193084, 0.06965815017869334, 0.08686318889393224, 0.07859668518013638, 0.07657759829034272, 0.0873145359610343, 0.09069961082116562, 0.09359449007145076, 0.08837470942246038, 0.09377196010935979, 0.09780328922909709, 0.09665334634838368, 0.0970164944013178, 0.10724256034598352, 0.10765371371235867, 0.11355363608162497, 0.10885190193180107, 0.11604012474876156, 0.10039034534130041, 0.10668997816621122, 0.10453897093438888, 0.11390106023355386, 0.10602132088093591, 0.10807441881334004, 0.10520020558821112, 0.10337391119286603, 0.09594821993406169, 0.09478225529988552, 0.09925016116668409, 0.09501974481733111, 0.08951629215661021, 0.08527753055959356, 0.085794547689763, 0.08925903008212477, 0.0934960909391753, 0.10544919240653543, 0.10144992048429295, 0.10656161935628995, 0.10981607535500133, 0.09559012385406018, 0.09479902541859907, 0.08899052380050472, 0.0921333297411634, 0.09488644879696692, 0.09417193441881658, 0.10108426615677762, 0.11766447497755557, 0.13367619903064137, 0.10503965988435235, 0.11240706882376761, 0.09058634985166454, 0.10068052973577177, 0.1082134189641757, 0.12234233684201423, 0.1145652937500769, 0.10509011777916588, 0.10752497299326173, 0.10227836866359305, 0.10160594078510266, 0.0926028939896845, 0.08936417845377449, 0.07826531046520702, 0.08475604435350209, 0.1043198922031998, 0.10705256017251005, 0.11193723010946768, 0.10117205432960709, 0.10675328851895446, 0.10128805890937448, 0.11422806556692848, 0.11888686173075111, 0.10897507390383807, 0.10542952804134983, 0.09925124147742458, 0.09848778355612596, 0.0956641568565547, 0.08482654142238447, 0.08248470566594722, 0.09572899924336203, 0.10056626748467001, 0.10763593384217582, 0.11493356871818283, 0.12286696267298808, 0.13007098349087906, 0.13196241681492626, 0.13204481711192595, 0.12282347234839651, 0.1069944984589256, 0.0815723173325989, 0.06297699458911328, 0.05102182170324635, 0.043889062633338784, 0.040413256560798624, 0.0461958645734222, 0.05916855524437639, 0.059597706882491976, 0.05948178141651587, 0.05263008501062093, 0.05569829974048202, 0.05863207041529225, 0.059769904647037374, 0.06807438773839755, 0.07901537692544253, 0.09587374410781094, 0.0904231892408694, 0.08359355180472987, 0.08507226183884714, 0.0835128106469816, 0.09767621266889025, 0.10454031936678808, 0.10500979146043593, 0.09424779944596036, 0.09637656775953994, 0.09539138354509759, 0.08747697244861818, 0.08411385002944316, 0.09184784192617525, 0.09502958108637677, 0.08869409921843417, 0.0935916254500645, 0.09013497907407668, 0.0950020926480426, 0.10041920996371752, 0.10045887836612513, 0.10458297477981518, 0.11157009615364971, 0.11332486938374119, 0.1167040934463485, 0.11252212358178923, 0.12161834915593396, 0.12450868925048789, 0.12137858907598946, 0.12460538635177214, 0.13189900674944421, 0.13179919599610213, 0.14148557108782045, 0.14769093086507296, 0.14923877004036207, 0.1466785013876907, 0.14577505539411217, 0.1430276942542504, 0.13796340919293007, 0.12517438322266689, 0.10895561880198784, 0.07929110402913458, 0.08167777785202301, 0.08460371202829226, 0.08357393553111786, 0.0810347602005145, 0.08331723902453038, 0.08936957594988207, 0.097131040464596, 0.09485873823572487, 0.09372847793046951, 0.09584910825793266, 0.08966511277145203, 0.08702123013448754, 0.0920111978752442, 0.0983431829181627, 0.1018736851229126, 0.11379289412635779, 0.11541820775321628, 0.12015376062620951, 0.1101404236734513, 0.10780405731306825, 0.11418002550986475, 0.1081802471770974, 0.0952294248134449, 0.09569241679448305, 0.08512461290795299, 0.08568122427316996, 0.08978470548721636, 0.09129520605762545, 0.09170602891442248, 0.10598140507804085, 0.10958046807443222, 0.10811818772420545, 0.11211285027546801, 0.11652364498079418, 0.11130927600574236, 0.10780419358157892, 0.11072299052687168, 0.11346325839505425, 0.10568315868958984, 0.10020955163623955, 0.09505672005971089, 0.09614611632483551, 0.09441233849950925, 0.09683945298057207, 0.09436277994224855, 0.08616526160395382, 0.08257247568444447, 0.07454310747628774, 0.06834502997994198, 0.07011096317998328, 0.06758082013556593, 0.06314735938318981, 0.06862316339624636, 0.07270250459961101, 0.07620615906130337, 0.0788565161603609, 0.0805683896853033, 0.0856508525470232, 0.09750298343879611, 0.1010880543806581, 0.09687055772586645, 0.10932466702427625, 0.11849366492288256, 0.12168334127426486, 0.10571694921495436, 0.12498672827462076, 0.0966622887505384, 0.09557974755869117, 0.0782957442425557, 0.05950685548846503, 0.04608138854406382, 0.043229849851571855, 0.041016169764313715, 0.038151033966779754, 0.035720633334817176, 0.035796826025689385, 0.042122395660058376, 0.06058079586154852, 0.05921065022123473, 0.06647814948268783, 0.07160348830037996, 0.06417295460152914, 0.06346051452647045, 0.06405587824433279, 0.06596435822957007, 0.06720527928180929, 0.0698080361796283, 0.07743668223643305, 0.0833833549389432, 0.07290423374230513, 0.06893477995953512, 0.06503395027219794, 0.06557451117976705, 0.05980548898198309, 0.0600423496132943, 0.059257470659378045, 0.051786315796124575, 0.04966228263756714, 0.05016266933759203, 0.042722308302040476, 0.0497654043212213, 0.037559670681532334, 0.042302475559260894, 0.052718358987045646, 0.0537116328658087, 0.07901654855207911, 0.07104767488710827, 0.08432966315566277, 0.09658743242301585, 0.06726998261079231, 0.07713876176547133, 0.08867847324652967, 0.07723579254781991, 0.08391387047434878, 0.0734263852440673, 0.05201462132909716, 0.05065328985760112, 0.04233518396158431, 0.04368516654858735, 0.03174375384557045, 0.04666107729868705, 0.045660663169389444, 0.04626467849011188, 0.04526281008791806, 0.02852771968344576, 0.03297549033050473, 0.048178313195337844, 0.05097639708833976, 0.0539734050323296, 0.06451229740600178, 0.05883140793168465, 0.06520202021788433, 0.06670473485666284, 0.05989747871686703, 0.06328012879474594, 0.07903726151140392, 0.07888948398256873, 0.08243181620942366, 0.08396855985770998, 0.0773860118957147, 0.0711106397489577, 0.07271678799389958, 0.08307032400985662, 0.0875980846120259, 0.0784100323298911, 0.09093141868038312, 0.08187138632659116, 0.0692598707910306, 0.07822980224093071, 0.08342796617963827, 0.08378179205168831, 0.08624014766461985, 0.08965980254704961, 0.09790509970628639, 0.09261455896987209, 0.09830058035357117, 0.08167824740490495, 0.07739907725365039, 0.07618661962968006, 0.08131344415435252, 0.07854859936236655, 0.06989589942777025, 0.06363481507661914, 0.06295394476851221, 0.06163190378161843, 0.05989468720624525, 0.05263158679455019, 0.05027757202752681, 0.04323940110771732, 0.04102883040896699, 0.05365462336159053, 0.055355060472465356, 0.05908842359511989, 0.06580858049107391, 0.08084710930001038, 0.07494703325195343, 0.07962260654280412, 0.08404873363541926, 0.08141286008475077, 0.08247802924320802, 0.08695912006262821, 0.08492207970420299, 0.07432455246788919, 0.07839384242372555, 0.08556409955848807, 0.09932278026377278, 0.1017522675323854, 0.10778998050363903, 0.10615758706549537, 0.10092894026052861, 0.10134578153005415, 0.09780845359298204, 0.100108826273511, 0.09872445857611506, 0.0859431793349619, 0.09233264316814652, 0.09877991330956809, 0.10553880997692211, 0.10560712458499348, 0.0999014184464034, 0.09596723533305178, 0.10105879623726607, 0.10584992002747466, 0.11235700462524337, 0.11535420419427338, 0.11391711293961816, 0.11593072384318483, 0.11123494453325145, 0.10246906609476075, 0.11124138795925381, 0.10663179334532955, 0.09681315955994665, 0.10137517803628508, 0.1037748460929087, 0.10105739191883985, 0.10382937921840696, 0.1033730981038689, 0.0990121210631646, 0.10403036073058038, 0.10389644097123728, 0.11356401674092785, 0.115978610412668, 0.11189951627054917, 0.08147622266253132, 0.07426611931964569, 0.05372187535441459, 0.06943699623762137, 0.0641942639190664, 0.05762891658091766, 0.05758386184546638, 0.06165847796752452, 0.07043554840954411, 0.07953779903084261, 0.07482211147516883, 0.07228975663546146, 0.06441768645260315, 0.05610458136518913, 0.06118433882252671, 0.0470794789638633, 0.046191519625591995, 0.05833853621493807, 0.06298440815196843, 0.06432306918125252, 0.05174472591412049, 0.05746597332783107, 0.053026385704544696, 0.05652685806156604, 0.06144770248632616, 0.07082334339981611, 0.07342607880529667, 0.08868097257411361, 0.0854859027859548, 0.08987679898561077, 0.06866289496567879, 0.0772690419011661, 0.06262722126196582, 0.06083485830799461, 0.06307090055864134, 0.05892584665576029, 0.05897634674205146, 0.06326224000985534, 0.05778090240491074, 0.044497503441246714, 0.05111813363860581, 0.049981721650045066, 0.05938300130721323, 0.056222474876386874, 0.06931500248500991, 0.06703039092873495, 0.05943633221070895, 0.06058125962712295, 0.064199021427085, 0.06417342056664392, 0.06902398772243357, 0.06430641598634446, 0.06699065022150003, 0.05851001287497893, 0.05073712412612122, 0.05712700393135821, 0.05705809186652028, 0.04864340597066324, 0.04319616749282418, 0.03917418585506578, 0.03894124029446778, 0.05260733661430817, 0.04849966787567297, 0.05117274806639874, 0.056507845972263465, 0.06232599455084826, 0.07090381321983645, 0.07036061498003823, 0.07061480233358675, 0.08323671119560651, 0.07788309098462784, 0.07953170714457561, 0.07578782582622207, 0.07493325806834783, 0.07803227679766492, 0.07496397799562043, 0.07634815969832612, 0.07041534402717087, 0.07721030449776156, 0.09136928397001422, 0.09926993990202912, 0.11137497631147411, 0.11396371910192707, 0.11736615017938815, 0.109575748024266, 0.10213059587929574, 0.09936505571856454, 0.08735945885350088, 0.07960507056264704, 0.08337187862394246, 0.08996218908911396, 0.08881909695279144, 0.08410837612392068, 0.08800807656490602, 0.09215337890373869, 0.09210301194585344, 0.09192918128268515, 0.09608122306332023, 0.09277459000909402, 0.09871389728422042, 0.09728990893582098, 0.09594976651188972, 0.09756883110004239, 0.08790438063722908, 0.09376638585001187, 0.09871686843443198, 0.10202612711054679, 0.09297066325545153, 0.09625578227269846, 0.1013940587971412, 0.08577729440385437, 0.09309852324321265, 0.0794347714352042, 0.08036461585633806, 0.08152049111970042, 0.08515349592581989, 0.08985619541341791, 0.09671569690216122, 0.10165151554275637, 0.10401260447371877, 0.10364041388626563, 0.10536595294452845, 0.101855856524558, 0.10414440118512615, 0.10764376216677501, 0.10351529321928378, 0.10915826666565047, 0.10047196834393121, 0.10042312916769336, 0.10137000572298782, 0.1028579041743635, 0.10011827434826462, 0.1046490781276363, 0.10328358524663987, 0.07467628485893602, 0.042097646563912544, 0.0374740037378057, 0.02657657710650132, 0.029771475708102083, 0.03130897819400729, 0.028171681359422163, 0.035637147127415905, 0.04403431241492495, 0.0451232486429448, 0.0493975312332252, 0.049743360189000954, 0.05451288738226533, 0.05583039115675695, 0.04944539922259446, 0.047011408620043875, 0.03762764652862907, 0.0414295969715039, 0.04458780409498696, 0.046933118851041816, 0.040145111899345734, 0.03782579541092641, 0.04246604813990096, 0.04088194066815019, 0.03784246681243213, 0.03696222631340117, 0.03697118361775856, 0.041713920755330744, 0.04579206047171565, 0.04773554834185023, 0.04975631416885768, 0.05482742891795349, 0.0611595079189797, 0.065620495817038, 0.06263407122755058, 0.07305646607704977, 0.08256121493924923, 0.08778883195059073, 0.08445300559794597, 0.08644233730271042, 0.08738418763677444, 0.08208785344225375, 0.07450778441001318, 0.07024984114771943, 0.07152119281853642, 0.08168415591603621, 0.08224531536579006, 0.08411658985121562, 0.07609823048480699, 0.0688777926584741, 0.06888095282591658, 0.04364006462807125, 0.03388839172657774, 0.03510553436113156, 0.05222040801271205, 0.059545039081788896, 0.05531923094827626, 0.06270126814719218, 0.06666555960108314, 0.05798448950077385, 0.05335185749101824, 0.05763784138418626, 0.05547938745264702, 0.062310657535132416, 0.05362775002546043, 0.062001813052256605, 0.059627214531170175, 0.060044780045188026, 0.05631229561220748, 0.07150261664118171, 0.07232149116879841, 0.07255326348203456, 0.061435788383320145, 0.06982828844757907, 0.07128472148667103, 0.06366537270114196, 0.07144890596950124, 0.06139286398569061, 0.05764211804897824, 0.06086637477580331, 0.05117681238764666, 0.05264990816499845, 0.07215178381164422, 0.07964864626642698, 0.08617493088017508, 0.09651847573575625, 0.10952072286648915, 0.10308068516357981, 0.10305845098588047, 0.10370855289308542, 0.10692685041646151, 0.11038343462356079, 0.11593013663979523, 0.11383413328983291, 0.11508430480719997, 0.10224257796584367, 0.1008171952800708, 0.09525971321173161, 0.0898907514795253, 0.09263365155623382, 0.08984508634113432, 0.09410316136232189, 0.10275583250421973, 0.10853190546033326, 0.1142303316024879, 0.11272010731991834, 0.11519782648241758, 0.11122022163021472, 0.11571338833555403, 0.11138468467759244, 0.11189680156775321, 0.10500504521032267, 0.10245331399168928, 0.09086226630535095, 0.08877546717234605, 0.06951854924768812, 0.08180006305800752, 0.06921441074231285, 0.060935422159011626, 0.05783238705315291, 0.05434336378119147, 0.052763999124222416, 0.05954056344805612, 0.07256775168711053, 0.07177668454637591, 0.07028154953397184, 0.07299672120132128, 0.07127585879149292, 0.0758423972934012, 0.08285208463363151, 0.08186555593616934, 0.08467658974357543, 0.08920947263334517, 0.09082484911701527, 0.08610842238524252, 0.08871116534949694, 0.08809066368748572, 0.084279498987924, 0.07994234346941367, 0.08484360153193685, 0.07837509091707466, 0.07901569019843496, 0.08176019467376273, 0.09060765383816619, 0.0755022104640304, 0.07705592729239132, 0.06902094091196409, 0.08022328695171045, 0.07522120027156892, 0.07062421943247782, 0.07515211679361274, 0.08368027967938363, 0.08106640527725797, 0.08138391190343794, 0.07880132079650479, 0.08869716989326012, 0.10102205059388969, 0.10805768083704978, 0.11645191261119589, 0.10507391450203732, 0.10082498903957073, 0.10723348465957941, 0.10963024223798147, 0.10072056966101527, 0.10344576065974645, 0.10721017670473532, 0.09409610414188219, 0.08815690685425995, 0.0844392459983611, 0.0857491483930834, 0.08169669641002958, 0.08203652158897928, 0.07940843848786555, 0.05021350959100654, 0.048117582350973936, 0.05160395514885191, 0.06125815531368492, 0.06047144065673438, 0.06063232948596111, 0.05975993340677379, 0.06751682651943416, 0.06331141424114312, 0.07768951653715961, 0.07743699945186708, 0.06789840882104056, 0.06135096328316747, 0.05995130973191756, 0.05636324049584239, 0.0598626229702927, 0.06241030379933946, 0.05277238932084906, 0.0675354786549012, 0.06787494865494595, 0.068606141365749, 0.07848696747865955, 0.07657290280737024, 0.07642496196016987, 0.08299487361883105, 0.0928864917766032, 0.09797626750597423, 0.10388752127724825, 0.11082084839053843, 0.11472784348709487, 0.11833895575576876, 0.12313774565180935, 0.1236428678319911, 0.11428263949955995, 0.12603686099186534, 0.1371220089546501, 0.14481748074546608, 0.13190460024648948, 0.12306797407410852, 0.1145807379321209, 0.11876516014478146, 0.10449030143730274, 0.09898041578741693, 0.0955147146600166, 0.09363631011772577, 0.09890041654582254, 0.10642012284186986, 0.11276250474755363, 0.11486063475300588, 0.0875094492329216, 0.08024346348668024, 0.07662906194509678, 0.07198811824893193, 0.0857744327775659, 0.09243305314272199, 0.10529865064179626, 0.10417586308705734, 0.10304558750476966, 0.10598989889014829, 0.10745179259654537, 0.10884885500534922, 0.10892311484171022, 0.10436151829804144, 0.11208696826940286, 0.11332043066526169, 0.11045307372168033, 0.11389442015879295, 0.1072069244831057, 0.10896267499365876, 0.09395265059591357, 0.09165899345018569, 0.08100396090196454, 0.08653527114251978, 0.08348206473064902, 0.09303166068459359, 0.10079591102018791, 0.11271877680695498, 0.10930834497585314, 0.1132677275144254, 0.1300134405078698, 0.14293558024482741, 0.12707591505684473, 0.08396477097030455, 0.07064573354104087, 0.07196754784149839, 0.06852807721429918, 0.08177181201613884, 0.07519802335060727, 0.07137901795565493, 0.07893612017221033, 0.07838679949934374, 0.07452224243022629, 0.07852400422541803, 0.07939949697331436, 0.08943123592402485, 0.08869170598221605, 0.09804005739648258, 0.05538883310863821, 0.06798487722145014, 0.0842270429114649, 0.08451169005912237, 0.08929669988877992, 0.08644554337953662, 0.07897848495399307, 0.08059290469533574, 0.08512841484680858, 0.08380770986315661, 0.08926301685375745, 0.0811786792378879, 0.09273023507131789, 0.0769518315186969, 0.07133869047460978, 0.06642452190933082, 0.07528127798809567, 0.06325155124976342, 0.06200492667049583, 0.07334339246642158, 0.07652670548346718, 0.07979220621770365, 0.07391875341046975, 0.07301729946312882, 0.0847690018070859, 0.08975507989738271, 0.09611038557054943, 0.10351786203582149, 0.11189346506079602, 0.12612750716298593, 0.12841015280151993, 0.12675562618195366, 0.13093310642049583, 0.12469504217987566, 0.12710311400231938, 0.12615893808992307, 0.13138802389865833, 0.11585664263045699, 0.11712115895110861, 0.13435264738978622, 0.1315399946113192, 0.13071368362038835, 0.12031746839224473, 0.09747198387074812, 0.09540955427661706, 0.0943414612651513, 0.08204609031839151, 0.08402726234341422, 0.08522005856676806, 0.08965956936037937, 0.09084515686002999, 0.09052836373172368, 0.0990281112452573, 0.09927293171313455, 0.10493094739940473, 0.10000473859623163, 0.0954161808645268, 0.0958322054328316, 0.08905261395290094, 0.09251881639343293, 0.07734388811028445, 0.07728886828779832, 0.07480403337942611, 0.07370575705502025, 0.06243106329013682, 0.05734526888814348, 0.05554042991954143, 0.05867160080204014, 0.05630252014169544, 0.05623088366755626, 0.061279064093405784, 0.06466399512587029, 0.06316238012312428, 0.07879741778256805, 0.09526634095911819, 0.10517591576247846, 0.09882330327750935, 0.09705674572943462, 0.09639557878001422, 0.0971424867216994, 0.09985961408364512, 0.10037015116247777, 0.10254225361460999, 0.10811987604282056, 0.1051852040195474, 0.10517584873257466, 0.09880323732432027, 0.09706325489972618, 0.09825880131249609, 0.09858128704214925, 0.10161575775387492, 0.09898916193098548, 0.0985357254429698, 0.09376401002540703, 0.08989760346323494, 0.09251450548011372, 0.09056661411136757, 0.07742741872690417, 0.07144712434403003, 0.07362043617945052, 0.0681051592856162, 0.06747769467604894, 0.06980852847208066, 0.06722121544369236, 0.0755308594195433, 0.07469560568195596, 0.06917623641429993, 0.06151536254686924, 0.05823535126821267, 0.05853016835198318, 0.06956645216030571, 0.08139722427204839, 0.07807915608851387, 0.08320220795556858, 0.07458175561774485, 0.07892074106646155, 0.07684030864892633, 0.07286076719534737, 0.07895938152403782, 0.06557687020833507, 0.049615030218494754, 0.05869901079039582, 0.07785921936741302, 0.08533854849807782, 0.08692293869216249, 0.09107646745524561, 0.08565295005127874, 0.08147914178836796, 0.07732159165061603, 0.07377950752397566, 0.07067001555836805, 0.07227061611477067, 0.06871727434520161, 0.06569589568477607, 0.06480072037380183, 0.06323567651904687, 0.061545685270842476, 0.06911031331493406, 0.06820437883696481, 0.06924229227525709, 0.06905057520423466, 0.06794630570996166, 0.06598455960822654, 0.07168657086450167, 0.07364955839697435, 0.07751419761775102, 0.07973580903682558, 0.08316358749248841, 0.07949579160396877, 0.083429947324673, 0.08653014590222405, 0.08620916388059477, 0.08554079859462024, 0.08218690819066286, 0.07919625662037602, 0.08453324113037047, 0.07442637634332025, 0.08410695284428715, 0.08709143674093847, 0.0895498285331745, 0.09600043911907769, 0.09275904015492818, 0.08923526009230234, 0.08114597997009369, 0.0850516373040803, 0.08300576400914991, 0.08982543542156717, 0.08081589719542984, 0.08185176129109761, 0.0828104898817136, 0.08559421691966598, 0.08674634147946546, 0.08629238259014896, 0.08733063058956689, 0.08856427182343524, 0.08953798801660406, 0.08911829575936983, 0.09221252249441464, 0.09439461567561105, 0.10031365035608786, 0.1054165362210798, 0.09899106457786457, 0.09346682359742804, 0.08830725424403006, 0.0858572746418319, 0.0851883405622095, 0.09112139409352679, 0.0887201005437665, 0.09192682886007433, 0.09426442106002797, 0.08903243507988484, 0.0970506152832336, 0.10562839290365357, 0.10860278246397852, 0.11338726892277834, 0.11349083584764696, 0.11779843294649911, 0.12842943780382182, 0.12879266394861766, 0.13120695931640858, 0.1298499871953774, 0.1313282492242051, 0.1399380610318628, 0.13793612687061296, 0.13642114565950267, 0.13750733804178367, 0.13159794541127276, 0.12240932374816231, 0.11214930263767747, 0.10675526215858164, 0.1051997952381458, 0.104326788835316, 0.10157903614603694, 0.10911060460707382, 0.11152139150345813, 0.09023577568375321, 0.09879706355807268, 0.09668863091529017, 0.09650825230917956, 0.09341863222080796, 0.09191666027207826, 0.08740336610694568, 0.0869030088359877, 0.0746517071849905, 0.07372281471481673, 0.07569383998254775, 0.07363693748963791, 0.061981415172688, 0.05491363077750564, 0.05211493020611444, 0.05189776462462865, 0.05460462667648814, 0.05628221667120216, 0.05081427434932998, 0.059167906491956634, 0.04805350364852627, 0.038383982707664015, 0.039033041630445686, 0.04887790149785158, 0.0531156463653394, 0.0601895551447901, 0.06491609027288608, 0.07018941518269434, 0.0763500217556835, 0.0842421774215471, 0.08082112582932185, 0.07162337142144012, 0.06672790141604243, 0.07409848964205096, 0.07530871256585558, 0.06764028870402525, 0.06201475288270954, 0.058289595397732506, 0.06473163823895833, 0.06597178382814098, 0.06425580062785488, 0.06692818096701156, 0.06272050345430276, 0.05777955164559049, 0.048508256361679845, 0.051237342433061626, 0.06071559049360018, 0.057030952630080324, 0.05674321610565757, 0.06779059457538661, 0.07157507105553072, 0.10107549904285978, 0.08050585714376443, 0.08086207541201387, 0.08263628320885466, 0.0760762462531672, 0.08403678801171816, 0.07958419481223725, 0.07511611600238025, 0.07493860616128356, 0.07818483174529386, 0.07360951653691755, 0.07486701239725502, 0.08720010936087333, 0.0824020873554441, 0.07817887650401772, 0.09058529800663115, 0.0934875088893802, 0.08207842619732786, 0.09033981079911593, 0.08470453114351506, 0.08459706486275143, 0.0742434677338153, 0.08581578690150157, 0.08658601538154985, 0.09878201919927976, 0.0939622283007466, 0.09180736979982793, 0.09098731539504692, 0.10530226704798765, 0.10505330295167772, 0.1013087423254826, 0.09624064190938142, 0.09381393532633356, 0.09736865640457026, 0.08927250593681524, 0.08097057396945817, 0.08929062609794491, 0.09479935406124237, 0.09495388203292562, 0.10364092964774058, 0.10581877389253949, 0.10998027799274598, 0.11145566491712375, 0.10727991975804216, 0.0956648399421996, 0.08673335716429592, 0.09420607710640802, 0.09003082751719665, 0.09928626339024164, 0.09721836979083591, 0.09848451420995802, 0.09738429543392024, 0.07483237048543556, 0.07773551304411491, 0.07602567839945493, 0.07929567308507918, 0.08358180384840805, 0.0875901943338849, 0.09752195023952556, 0.09467048229885727, 0.09681785502961632, 0.09078615192989638, 0.09198385926656939, 0.09219036073171433], "n_predictions": 4257}
+```
+
+######################################################################
+SCENARIO: 06 — Gemini Flash | Single Agent | High Thinking
+Total time: 169.9s
+
+Per-step timings:
+  Data Scientist_step1: 2.57s
+  Data Scientist_step2: 1.60s
+  Data Scientist_step3: 1.68s
+  Data Scientist_step4: 1.32s
+  Data Scientist_step5: 2.26s
+  Data Scientist_step6: 1.88s
+  Data Scientist_step7: 2.44s
+  Data Scientist_step8: 3.36s
+  Data Scientist_step9: 2.87s
+  Data Scientist_step10: 3.00s
+  Data Scientist_step11: 12.25s
+  Data Scientist_step12: 1.64s
+
+Evaluation:
+  Baseline RMSE (DummyRegressor, normalized): 0.0987
+  Agent RMSE (normalized):                    0.0846
+  Agent RMSE (original scale):                84.1021
+  Samples compared:                           4257
+  vs. Baseline:                               -14.3% v
+
+  Tokens used: 86,776
+######################################################################
+[results] Saved to results/scenario_06_results.json

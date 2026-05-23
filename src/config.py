@@ -180,6 +180,9 @@ The following libraries are pre-installed — do NOT run pip install:
   pandas, numpy, matplotlib, scikit-learn (sklearn), statsmodels, scipy,
   xgboost, lightgbm, autogluon (autogluon.timeseries), seglearn,
   math, json, re, os, pathlib, datetime
+  IMPORTANT NOTE: if you want to use LightGBM, always pass n_jobs=1  
+  (e.g. lgb.LGBMRegressor(n_jobs=1)) to avoid a psutil.Process AttributeError 
+  in the execution environment.
 
 The dataset is ALREADY LOADED. These variables exist in your namespace:
   df        — pandas DataFrame containing the raw dataset (use this directly)
@@ -249,8 +252,9 @@ STEP 5 — Build sliding windows PER SPLIT (DO NOT window the full dataset):
 
 STEP 6 — Train a regression model:
   Fit on (X_train, y_train). Evaluate on (X_val, y_val).
+  import numpy as np
   from sklearn.metrics import mean_squared_error
-  rmse = mean_squared_error(y_val, preds, squared=False)
+  rmse = np.sqrt(mean_squared_error(y_val, preds))   # NOTE: do NOT use squared=False (unsupported)
   print("Val RMSE (normalized):", rmse)
   print("n_predictions:", len(preds))
   # Baseline DummyRegressor achieves 0.0987 — your model MUST beat this.

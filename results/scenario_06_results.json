@@ -1,0 +1,44 @@
+{
+  "scenario": "06 \u2014 Gemini Flash | Single Agent | High Thinking",
+  "model": "gemini-3-flash-preview",
+  "architecture": "single_agent",
+  "thinking": "high",
+  "total_time_s": 169.9,
+  "tokens_used": 86776,
+  "iterations": 12,
+  "cost_usd": 0.05692,
+  "cost_breakdown": {
+    "gemini-3-flash-preview": {
+      "input_tokens": 81363,
+      "output_tokens": 5413,
+      "cost_usd": 0.05692
+    }
+  },
+  "rmse_normalized": 0.08461,
+  "rmse_original_scale": 84.1021,
+  "vs_baseline_pct": -14.27,
+  "status": "complete",
+  "model_description": "Ensemble of Ridge (alpha=0.5) and XGBoost (300 estimators, depth 6) with 100-hour sliding window",
+  "predictions_preview": [
+    0.13504895620330282,
+    0.1329141625047403,
+    0.12346139869847575,
+    0.12331340423370377,
+    0.11678071219947736,
+    0.11629817364178618,
+    0.12135278159413589,
+    0.11216445276025613,
+    0.10472673842937824,
+    0.0792230976898584,
+    0.07883086861510925,
+    0.06384617434045887,
+    0.05549547359452826,
+    0.08137587151925482,
+    0.10365347091309138,
+    0.10481739717036583,
+    0.11609567498772262,
+    0.12644233256236542,
+    0.13225782371115186,
+    0.13931065409618773
+  ]
+}
